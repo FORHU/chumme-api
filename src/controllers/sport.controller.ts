@@ -10,7 +10,7 @@ const fixturesQuerySchema = Joi.object({
   to: Joi.date().iso().optional(),
   leagueId: Joi.string().uuid().optional(),
   teamId: Joi.string().uuid().optional(),
-  limit: Joi.number().integer().min(1).max(200).optional(),
+  limit: Joi.number().integer().min(1).max(1000).optional(),
 });
 
 export default class SportCtrl {

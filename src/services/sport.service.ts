@@ -6,8 +6,8 @@ import logger from "../utils/logger";
 import { withDemoState } from "../utils/sport-demo.util";
 import { SPORTS_DEMO_MODE } from "../config";
 
-/** A fixture list is a screen, not a report — no one pages past a week of games. */
-const MAX_FIXTURES = 200;
+/** A week of results plus upcoming games across all active leagues. */
+const MAX_FIXTURES = 1000;
 const DEFAULT_FIXTURES = 100;
 
 /** Default window when the client sends no bounds: a week ahead. */
