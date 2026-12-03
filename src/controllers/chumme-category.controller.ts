@@ -104,8 +104,7 @@ export default class ChummeCategoryCtrl {
     if (error) return res.status(400).json({ message: error.message });
     let bounds: [number, number, number, number] | undefined;
     try {
-      if (value.bounds)
-        bounds = parseCategoryBounds(value.bounds);
+      if (value.bounds) bounds = parseCategoryBounds(value.bounds);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
     }

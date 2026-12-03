@@ -104,7 +104,8 @@ export default class ChummeCategorySvc {
       const mapped = mapLiveStatus(cat, liveArtists);
       return {
         ...mapped,
-        description: mapped.note?.replace(/^\[seeded:geography:v1\]\s*/, "") ?? null,
+        description:
+          mapped.note?.replace(/^\[seeded:geography:v1\]\s*/, "") ?? null,
         membersCount: mapped.populationCount || 0,
         chummeSubCategories: mapped.chummeSubCategories?.map((sub: any) => ({
           ...sub,
