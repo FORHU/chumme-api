@@ -56,6 +56,9 @@ model User {
   musicStudioMemberships MusicStudioMember[]     @relation("StudioMembership")
   roomMessage            RoomMessage[]
   sportRoomMessages      SportRoomMessage[]
+  sportTeamFollows       SportTeamFollow[]
+  sportMatchReminders    SportMatchReminder[]
+  sportMatchPredictions  SportMatchPrediction[]
   messageReactions       RoomMessageReaction[]
   userChatRoom           RoomUserChat[]
   sessions               Session[]
@@ -1103,6 +1106,7 @@ model SportTeam {
   awayEvents            SportEvent[]         @relation("AwayTeam")
   stats                 SportPlayerStat[]
   roomMessages          SportRoomMessage[]
+  followers             SportTeamFollow[]
 }
 
 model SportAthlete {
@@ -1154,6 +1158,55 @@ model SportEvent {
   awayTeam       SportTeam          @relation("AwayTeam", fields: [awayTeamId], references: [id])
   playerStats    SportPlayerStat[]
   roomMessages   SportRoomMessage[]
+  reminders      SportMatchReminder[]
+  predictions    SportMatchPrediction[]
+}
+
+model SportTeamFollow {
+  userId    String
+  teamId    String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team      SportTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@id([userId, teamId])
+  @@index([teamId])
+}
+
+model SportMatchReminder {
+  userId        String
+  eventId       String
+  minutesBefore Int       @default(10)
+  notifiedAt    DateTime?
+  claimUntil    DateTime?
+  attempts      Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event         SportEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([notifiedAt, claimUntil])
+  @@index([eventId])
+}
+
+enum SportPredictionChoice {
+  HOME
+  AWAY
+  DRAW
+}
+
+model SportMatchPrediction {
+  userId    String
+  eventId   String
+  choice    SportPredictionChoice
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event     SportEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId, choice])
 }
 
 model SportPlayerStat {

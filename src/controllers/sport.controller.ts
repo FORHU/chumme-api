@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import Joi from "joi";
 import SportSvc from "../services/sport.service";
 import logger from "../utils/logger";
+import SportEngagementSvc from "../services/sport-engagement.service";
 
 const fixturesQuerySchema = Joi.object({
   // ISO instants, not calendar dates — see the note in sport.repository.ts on
@@ -11,6 +12,7 @@ const fixturesQuerySchema = Joi.object({
   leagueId: Joi.string().uuid().optional(),
   teamId: Joi.string().uuid().optional(),
   limit: Joi.number().integer().min(1).max(1000).optional(),
+  followedOnly: Joi.boolean().optional(),
 });
 
 export default class SportCtrl {
@@ -41,7 +43,11 @@ export default class SportCtrl {
         });
       }
 
-      const result = await SportSvc.getFixtures(value);
+      const { followedOnly, ...params } = value;
+      const teamIds = followedOnly
+        ? (await SportEngagementSvc.follows(req.user.id)).map((team) => team.id)
+        : undefined;
+      const result = await SportSvc.getFixtures({ ...params, teamIds });
       return res.status(200).json({ success: true, ...result });
     } catch (error: any) {
       logger.error("[SportCtrl] Error fetching fixtures:", error);

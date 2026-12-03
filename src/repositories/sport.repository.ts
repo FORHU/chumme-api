@@ -50,6 +50,7 @@ export default class SportRepo {
     to: Date;
     leagueId?: string;
     teamId?: string;
+    teamIds?: string[];
     limit: number;
     /** Demo fixtures are excluded unless asked for — see sport-demo.util. */
     includeDemo?: boolean;
@@ -61,6 +62,16 @@ export default class SportRepo {
       ...(params.leagueId && { leagueId: params.leagueId }),
       ...(params.teamId && {
         OR: [{ homeTeamId: params.teamId }, { awayTeamId: params.teamId }],
+      }),
+      ...(params.teamIds && {
+        AND: [
+          {
+            OR: [
+              { homeTeamId: { in: params.teamIds } },
+              { awayTeamId: { in: params.teamIds } },
+            ],
+          },
+        ],
       }),
       ...(params.demoOnly
         ? { espnId: { startsWith: DEMO_ESPN_ID_PREFIX } }

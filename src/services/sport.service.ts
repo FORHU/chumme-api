@@ -47,6 +47,7 @@ export default class SportSvc {
     to?: Date;
     leagueId?: string;
     teamId?: string;
+    teamIds?: string[];
     limit?: number;
   }) {
     const now = new Date();
@@ -66,7 +67,7 @@ export default class SportSvc {
     let items: Fixture[] | null = null;
     let source: "live" | "database" = "database";
 
-    if (!params.teamId) {
+    if (!params.teamId && !params.teamIds) {
       items = await this.fixturesFromEspn({
         from,
         to,
@@ -81,6 +82,7 @@ export default class SportSvc {
         to,
         leagueId: params.leagueId,
         teamId: params.teamId,
+        teamIds: params.teamIds,
         limit,
         includeDemo: SPORTS_DEMO_MODE,
       });

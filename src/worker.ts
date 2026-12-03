@@ -5,6 +5,7 @@ import logger from "./utils/logger";
 import { workerMetrics } from "./utils/worker-metrics";
 import { AudioMergeWorker } from "./listeners/audio-merge.listener";
 import { MediaProcessingWorker } from "./listeners/media-processing.listener";
+import SportReminderWorker from "./services/sport-reminder-worker.service";
 
 const WORKER_PORT = Number(process.env.WORKER_HEALTH_PORT || 8080);
 const cpuCount = os.cpus().length;
@@ -88,6 +89,9 @@ async function main() {
   } catch (error) {
     logger.error("[Worker] Failed to start SportPollingService:", error);
   }
+
+  SportReminderWorker.start();
+  stoppables.push({ stop: () => SportReminderWorker.stop() });
 
   isHealthy = true;
   healthServer.listen(WORKER_PORT, () => {
