@@ -8,14 +8,12 @@ export default class SportEngagementCtrl {
       return res.json(await action());
     } catch (error: any) {
       const status = error.statusCode || 500;
-      return res
-        .status(status)
-        .json({
-          message:
-            status < 500 || status === 503
-              ? error.message
-              : "Could not update your sports preferences. Please try again.",
-        });
+      return res.status(status).json({
+        message:
+          status < 500 || status === 503
+            ? error.message
+            : "Could not update your sports preferences. Please try again.",
+      });
     }
   }
 
