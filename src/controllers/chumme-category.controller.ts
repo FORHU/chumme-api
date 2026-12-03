@@ -4,6 +4,7 @@ import ChummeCategorySvc from "../services/chumme-category.service";
 import ChummeCategoriesConsts from "../constants/chumme-categories.constants";
 import CircleAccessSvc from "../services/circle-access.service";
 import { io } from "../app";
+import { parseCategoryBounds } from "../utils/category-browse.util";
 
 // A PRIVATE Circle's code: 6 characters, A–Z and 0–9 (the app generates it)
 const CIRCLE_CODE = /^[A-Z0-9]{6}$/;
@@ -88,12 +89,40 @@ export default class ChummeCategoryCtrl {
   }
 
   static async getAllCategories(req: Request, res: Response) {
+    const { error, value } = Joi.object({
+      limit: Joi.number().integer().min(1).max(2000).default(1000),
+      after: Joi.string().uuid().optional(),
+      country: Joi.string()
+        .trim()
+        .uppercase()
+        .length(2)
+        .pattern(/^[A-Z]{2}$/)
+        .optional(),
+      search: Joi.string().trim().min(2).max(100).optional(),
+      bounds: Joi.string().optional(),
+    }).validate(req.query);
+    if (error) return res.status(400).json({ message: error.message });
+    let bounds: [number, number, number, number] | undefined;
+    try {
+      if (value.bounds)
+        bounds = parseCategoryBounds(value.bounds);
+    } catch (error: any) {
+      return res.status(400).json({ message: error.message });
+    }
     try {
       const categories = await ChummeCategorySvc.getAllCategories({
         userId: (req as any).user.id,
+        ...value,
+        bounds,
       });
 
-      return res.json({ categories });
+      return res.json({
+        categories,
+        nextCursor:
+          categories.length === value.limit
+            ? categories[categories.length - 1].id
+            : null,
+      });
     } catch (error: any) {
       return res.status(500).json({ message: error.message || error });
     }

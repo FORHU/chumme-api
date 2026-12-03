@@ -161,6 +161,9 @@ model ChummeCategory {
   socialUserDiscoveries SocialUserDiscovery[]   @relation("ChummeCategoryToSocialUserDiscovery")
 
   @@index([ownerId])
+  @@index([targetCountries], type: Gin)
+  @@index([createdAt(sort: Desc), id])
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "ChummeCategory_name_trgm_idx")
 }
 
 // Who may see and chat in a PRIVATE or PERSONAL Circle besides its owner.
