@@ -1,29 +1,43 @@
 import { expect } from "chai";
 import { describe, it } from "mocha";
-import { ffmpeg } from "../src/utils/media.utils";
 import { renderSyntheticVoice } from "../src/utils/synthetic-voice-audio.util";
 
-function sound(source: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const command = ffmpeg({ timeout: 10 })
-      .input(source)
-      .inputFormat("lavfi")
-      .format("wav")
-      .on("error", reject);
-    const stream = command.pipe();
-    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolve(Buffer.concat(chunks)));
-  });
+// Test sounds are built here as 16-bit mono WAV rather than with ffmpeg's
+// lavfi sources: the Linux ffmpeg-static binary CI uses has no lavfi input.
+function wav(seconds: number, sample: (t: number) => number): Buffer {
+  const rate = 44_100;
+  const count = Math.round(seconds * rate);
+  const out = Buffer.alloc(44 + count * 2);
+  out.write("RIFF", 0);
+  out.writeUInt32LE(36 + count * 2, 4);
+  out.write("WAVE", 8);
+  out.write("fmt ", 12);
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20); // PCM
+  out.writeUInt16LE(1, 22); // mono
+  out.writeUInt32LE(rate, 24);
+  out.writeUInt32LE(rate * 2, 28);
+  out.writeUInt16LE(2, 32);
+  out.writeUInt16LE(16, 34);
+  out.write("data", 36);
+  out.writeUInt32LE(count * 2, 40);
+  for (let i = 0; i < count; i++) {
+    const v = Math.max(-1, Math.min(1, sample(i / rate)));
+    out.writeInt16LE(Math.round(v * 32_767), 44 + i * 2);
+  }
+  return out;
 }
+
+const sine = (seconds: number) =>
+  wav(seconds, (t) => 0.5 * Math.sin(2 * Math.PI * 500 * t));
+const noise = (seconds: number) => wav(seconds, () => Math.random() - 0.5);
 
 describe("synthetic voice audio", function () {
   this.timeout(30_000);
 
   it("loops short ambience under speech without extending the comment", async () => {
-    const speech = await sound("sine=frequency=500:duration=1");
-    const ambience = await sound("anoisesrc=color=pink:duration=0.2");
+    const speech = sine(1);
+    const ambience = noise(0.2);
     const dry = await renderSyntheticVoice(speech);
     const mixed = await renderSyntheticVoice(speech, ambience, 0.15);
     expect(mixed.duration).to.be.closeTo(1, 0.15);
@@ -39,7 +53,7 @@ describe("synthetic voice audio", function () {
     ).to.equal(true);
   });
   it("rejects speech over 30 seconds rather than cutting off words", async () => {
-    const speech = await sound("sine=frequency=500:duration=31");
+    const speech = sine(31);
     try {
       await renderSyntheticVoice(speech);
       throw new Error("Expected rejection");
@@ -50,7 +64,7 @@ describe("synthetic voice audio", function () {
   });
 
   it("enforces the seven-second member limit on the rendered speech", async () => {
-    const speech = await sound("sine=frequency=500:duration=8");
+    const speech = sine(8);
     try {
       await renderSyntheticVoice(speech, undefined, 0.15, 7);
       throw new Error("Expected rejection");
