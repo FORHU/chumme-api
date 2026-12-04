@@ -290,6 +290,7 @@ export default class ChummeSubCategorySvc {
       voiceNote = {
         duration: msg.voiceMessage.metaData?.duration || 0,
         waveform: msg.voiceMessage.metaData?.waveform || [],
+        isSynthetic: msg.voiceMessage.metaData?.syntheticVoice?.version === 1,
         audioUrl: await this.signFileUrl(msg.voiceMessage.fileUrl),
       };
     }

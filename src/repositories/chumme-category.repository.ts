@@ -1,6 +1,10 @@
 import { CircleVisibility } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import CircleAccessSvc from "../services/circle-access.service";
+import {
+  CategoryBrowseOptions,
+  categoryBrowseFilters,
+} from "../utils/category-browse.util";
 
 export default class ChummeCategoryRepo {
   /**
@@ -104,13 +108,17 @@ export default class ChummeCategoryRepo {
    * Other users' PERSONAL categories are left out.
    */
   static async getAllCategories(
-    params: { publicOnly?: boolean; userId?: string } = {},
+    params: CategoryBrowseOptions & {
+      publicOnly?: boolean;
+      userId?: string;
+    } = {},
   ) {
     return prisma.chummeCategory.findMany({
       where: {
         deletedAt: null,
         AND: [
           CircleAccessSvc.visibleTo(params.userId),
+          ...categoryBrowseFilters(params),
           ...(params.publicOnly
             ? [{ OR: [{ keyPassword: null }, { keyPassword: "" }] }]
             : []),
@@ -212,7 +220,9 @@ export default class ChummeCategoryRepo {
           },
         },
       },
-      orderBy: { createdAt: "desc" },
+      take: Math.max(1, Math.min(params.limit ?? 1000, 2000)),
+      ...(params.after ? { cursor: { id: params.after }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     });
   }
 
@@ -522,7 +532,8 @@ export default class ChummeCategoryRepo {
         ...CircleAccessSvc.visibleTo(userId),
       },
       select: this.getSpecializedSelect(isCommunities) as any,
-      orderBy: { createdAt: "desc" },
+      take: 1000,
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     });
   }
 

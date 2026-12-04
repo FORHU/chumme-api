@@ -29,6 +29,7 @@ import playlistRoute from "./playlist.route";
 import musicRecordRoute from "./music-record.route";
 import musicStudioRoute from "./music-studio.route";
 import musicLibraryRoute from "./music-library.route";
+import syntheticVoiceRoute from "./synthetic-voice.route";
 import mediaRoute from "./media.route";
 import apkRoute from "./web/apk.route";
 import searchRoute from "./search.route";
@@ -96,6 +97,7 @@ router.use("/v1/music-studios", musicStudioRoute);
 router.use("/v1/music-library", musicLibraryRoute);
 router.use("/v1/media", mediaRoute);
 router.use("/v1/sports", sportRoute);
+router.use("/v1/synthetic-voice", syntheticVoiceRoute);
 router.use("/v1/ingestion-schedules", ingestionScheduleRoute);
 router.use("/v1/apk", apkRoute);
 

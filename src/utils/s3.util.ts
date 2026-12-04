@@ -123,7 +123,7 @@ export default class S3Util {
    * @param fileUrl - Full S3 URL
    * @returns Buffer
    */
-  static async getFile(fileUrl: string): Promise<Buffer> {
+  static async getFile(fileUrl: string, maxBytes?: number): Promise<Buffer> {
     const key = this.getKeyFromUrl(fileUrl);
     if (!key) {
       throw new Error(`Could not parse S3 key from URL: ${fileUrl}`);
@@ -141,7 +141,16 @@ export default class S3Util {
 
     const streamToBuffer = async (stream: any): Promise<Buffer> => {
       const chunks: any[] = [];
+      let length = 0;
       for await (const chunk of stream) {
+        length += chunk.length;
+        if (maxBytes !== undefined && length > maxBytes) {
+          stream.destroy?.();
+          throw Object.assign(
+            new Error("Ambience audio must be 10 MB or smaller"),
+            { statusCode: 400 },
+          );
+        }
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);

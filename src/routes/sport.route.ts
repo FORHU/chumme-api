@@ -1,4 +1,5 @@
 import express from "express";
+import engagementRouter from "./sport-engagement.route";
 import SportCtrl from "../controllers/sport.controller";
 import SportMessageCtrl from "../controllers/sport-message.controller";
 import MessageTranslationCtrl from "../controllers/message-translation.controller";
@@ -7,6 +8,7 @@ import { translateRateLimit } from "../middleware/translate-rate-limit.middlewar
 
 const router = express.Router();
 
+router.use(engagementRouter);
 router.use(authenticate);
 
 // Named routes first — `/fixtures/:id` must not be shadowed by a wildcard.
