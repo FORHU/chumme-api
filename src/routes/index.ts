@@ -1,4 +1,5 @@
 import express from "express";
+import communityGrowthRoute from "./community-growth.route";
 import chummeArtistPersonaRoute from "./artist-persona.routes";
 import ingestionScheduleRoute from "./social-ingestion-schedule.route";
 
@@ -50,6 +51,7 @@ const router = express.Router();
 // ... existing routes
 
 router.use("/v1/system", systemRoute);
+router.use("/v1/community", communityGrowthRoute);
 router.use("/v1/session-social-accounts", socialAccountRoute);
 router.use("/v1/youtube", youtubeRoute);
 router.use("/v1/monitoring", monitoringRoute);

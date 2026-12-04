@@ -27,14 +27,19 @@ const DROP_KEYS = new Set([
 
 /** Keys whose values are secrets outright. */
 const SECRET_KEYS =
-  /^(authorization|cookie|set-cookie|password|pass|secret|token|accesstoken|refreshtoken|idtoken|api[_-]?key|key|x-api-key|xi-api-key)$/i;
+  /^(authorization|cookie|set-cookie|password|pass|secret|token|invitetoken|tokenhash|ticket|client_secret|access_token|refresh_token|accesstoken|refreshtoken|idtoken|api[_-]?key|key|x-api-key|xi-api-key)$/i;
 
 const STRING_PATTERNS: [RegExp, string][] = [
+  [
+    /((?:circle-invite|\/community\/(?:join|invites))\/)[A-Za-z0-9_-]{43}/g,
+    `$1${MASK}`,
+  ],
+  [/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, MASK],
   [/AIza[0-9A-Za-z_-]{20,}/g, MASK], // Google API keys
   [/\b(sk|rk|pk)[-_][A-Za-z0-9_-]{16,}/g, MASK], // OpenAI / Stripe-style keys
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]{10,}/gi, `$1${MASK}`],
   [
-    /([?&](?:key|api_key|apikey|access_token|token|signature|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)=)[^&\s"']+/gi,
+    /([?&](?:key|api_key|apikey|access_token|refresh_token|inviteToken|ticket|state|code|token|signature|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)=)[^&\s"']+/gi,
     `$1${MASK}`,
   ],
   [/(postgres(?:ql)?:\/\/[^:\s]+:)[^@\s]+@/gi, `$1${MASK}@`], // DB passwords
