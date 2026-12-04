@@ -563,6 +563,7 @@ export default class ChummeCategoryRepo {
       chummeTraits: true,
       visibility: true,
       ownerId: true,
+      membershipRequired: true,
       keyPassword: true,
       populationCount: true,
       chummeVisualDesign: {

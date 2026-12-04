@@ -85,6 +85,12 @@ model User {
   ownedCategories        ChummeCategory[]        @relation("ChummeCategoryOwner")
   categoryAccessGrants   ChummeCategoryAccess[]  @relation("CategoryAccessUser")
   categoryAccessGranted  ChummeCategoryAccess[]  @relation("CategoryAccessGrantedBy")
+  circleInvites          CircleInvite[]
+  circleInviteVisits     CircleInviteVisit[]
+  circleJoinRequests     CircleJoinRequest[]
+  clipDiscussions        ClipDiscussion[]
+  circleEvents           CircleEvent[]
+  circleEventRsvps        CircleEventRsvp[]
 }
 
 model Session {
@@ -149,6 +155,11 @@ model ChummeCategory {
   keyPassword           String?
   visibility            CircleVisibility        @default(PUBLIC)
   ownerId               String?
+  membershipRequired    Boolean                 @default(false)
+  membershipApproval    Boolean                 @default(false)
+  membershipQuestions   String[]                @default([])
+  communityRules        String?
+  sourceCommunityUrl    String?
   chummeTraits          ChummeTraits            @default(NONE)
   populationCount       Int                     @default(0)
   discoveryKeywords     String[]
@@ -157,6 +168,10 @@ model ChummeCategory {
   chummeVisualDesign    ChummeCategoryDesign?   @relation("CategoryDesign", fields: [chummeVisualDesignId], references: [id])
   owner                 User?                   @relation("ChummeCategoryOwner", fields: [ownerId], references: [id])
   accessGrants          ChummeCategoryAccess[]
+  invites               CircleInvite[]
+  joinRequests          CircleJoinRequest[]
+  discussions           ClipDiscussion[]
+  communityEvents       CircleEvent[]
   chummeSubCategories   ChummeSubCategory[]
   socialFeedItems       SocialFeedItem[]        @relation("CategoryFeed")
   ingestionTargets      SocialIngestionTarget[]
@@ -209,6 +224,7 @@ model ChummeSubCategory {
   owner                 User?                   @relation("ChummeSubCategoryOwner", fields: [ownerId], references: [id])
   chummeTopicCategories ChummeTopicCategory[]
   roomMessages          RoomMessage[]
+  discussions           ClipDiscussion[]
   userChatRooms         RoomUserChat[]
   socialFeedItems       SocialFeedItem[]        @relation("SubCategoryFeed")
   ingestionTargets      SocialIngestionTarget[]
@@ -578,9 +594,123 @@ model RoomMessage {
   voiceMessage        File?                 @relation("VoiceMessageFile", fields: [voiceMessageId], references: [id])
   videoMessage        File?                 @relation("VideoMessageFile", fields: [videoMessageId], references: [id])
   reactions           RoomMessageReaction[] @relation("MessageReactions")
+  clipDiscussion      ClipDiscussion?
 
   @@index([chummeSubCategoryId, createdAt])
   @@index([authorId, createdAt])
+  @@index([parentMessageId, createdAt])
+}
+
+enum CircleJoinStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ClipDiscussionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model CircleInvite {
+  id          String   @id @default(uuid())
+  categoryId  String
+  createdById String
+  tokenHash   String   @unique
+  label       String
+  expiresAt   DateTime
+  maxUses     Int?
+  uses        Int      @default(0)
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  category    ChummeCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdBy   User @relation(fields: [createdById], references: [id])
+  visits      CircleInviteVisit[]
+  requests    CircleJoinRequest[]
+  @@index([categoryId, createdAt])
+}
+
+model CircleInviteVisit {
+  inviteId   String
+  userId     String
+  openedAt   DateTime @default(now())
+  acceptedAt DateTime?
+  invite     CircleInvite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([inviteId, userId])
+}
+
+model CircleJoinRequest {
+  id           String @id @default(uuid())
+  categoryId   String
+  userId       String
+  inviteId     String?
+  answers      Json
+  status       CircleJoinStatus @default(PENDING)
+  acceptedRulesAt DateTime
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  category     ChummeCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invite       CircleInvite? @relation(fields: [inviteId], references: [id], onDelete: SetNull)
+  @@unique([categoryId, userId])
+  @@index([categoryId, status, createdAt])
+}
+
+model ClipDiscussion {
+  id                 String @id @default(uuid())
+  categoryId         String
+  roomId             String
+  authorId           String
+  sourceUrl          String
+  sourcePlatform     SocialPlatform
+  sourceVideoId      String
+  title              String
+  question           String
+  participationGoal  Int @default(10)
+  hostIntroFileId    String?
+  rootMessageId      String? @unique
+  status             ClipDiscussionStatus @default(DRAFT)
+  publishedAt        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  category           ChummeCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  room               ChummeSubCategory @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  author             User @relation(fields: [authorId], references: [id])
+  rootMessage        RoomMessage? @relation(fields: [rootMessageId], references: [id], onDelete: SetNull)
+  @@index([categoryId, status, publishedAt])
+  @@index([sourcePlatform, sourceVideoId])
+}
+
+model CircleEvent {
+  id              String @id @default(uuid())
+  categoryId      String
+  createdById     String
+  title           String
+  agenda          String
+  startsAt        DateTime
+  durationMinutes Int @default(30)
+  timeZone        String @default("UTC")
+  weekly          Boolean @default(false)
+  cancelledAt     DateTime?
+  createdAt       DateTime @default(now())
+  category        ChummeCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdBy       User @relation(fields: [createdById], references: [id])
+  rsvps           CircleEventRsvp[]
+  @@index([categoryId, startsAt])
+}
+
+model CircleEventRsvp {
+  eventId      String
+  userId       String
+  occurrenceAt DateTime
+  createdAt    DateTime @default(now())
+  event        CircleEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([eventId, userId, occurrenceAt])
 }
 
 /// Match-room chat: one room per fixture, holding BOTH fanbases.
