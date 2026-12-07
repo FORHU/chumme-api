@@ -8,17 +8,15 @@ import { SPORTS_DEMO_MODE } from "../config";
 
 /** A week of results plus upcoming games across all active leagues. */
 const MAX_FIXTURES = 1000;
-const DEFAULT_FIXTURES = 100;
+const DEFAULT_FIXTURES = MAX_FIXTURES;
 
-/** Default window when the client sends no bounds: a week ahead. */
+/** Default window includes a week of history and a week ahead. */
 const DEFAULT_WINDOW_DAYS = 7;
 
 /**
- * How far back the default window reaches. Kickoff is in the past for a match
- * that is currently being played, so a window starting at `now` would hide
- * exactly the fixtures people most want to talk about.
+ * Keep last week's fixtures available independently of today's schedule.
  */
-const DEFAULT_LOOKBACK_HOURS = 4;
+const HISTORY_DAYS = 7;
 
 /**
  * Short by design. Long enough that a thousand users opening the tab at kickoff
@@ -54,52 +52,45 @@ export default class SportSvc {
 
     const from =
       params.from ??
-      new Date(now.getTime() - DEFAULT_LOOKBACK_HOURS * 60 * 60 * 1000);
+      new Date(now.getTime() - HISTORY_DAYS * 24 * 60 * 60 * 1000);
     const to =
       params.to ??
-      new Date(from.getTime() + DEFAULT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+      new Date(now.getTime() + DEFAULT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
     const limit = Math.min(params.limit ?? DEFAULT_FIXTURES, MAX_FIXTURES);
 
     // Live first: ESPN is the source of truth for scores, and the poller can be
     // up to `pollIntervalSeconds` behind it. `teamId` filtering needs our own
     // ids, which only the database has, so that query stays on the DB path.
-    let items: Fixture[] | null = null;
+    // Retained history is independent of the latest provider response. An
+    // empty/partial scoreboard must never erase already ingested results.
+    const stored = await SportRepo.findFixtures({
+      from,
+      to,
+      leagueId: params.leagueId,
+      teamId: params.teamId,
+      teamIds: params.teamIds,
+      limit: MAX_FIXTURES,
+      includeDemo: SPORTS_DEMO_MODE,
+    });
+    let items: Fixture[] = stored;
     let source: "live" | "database" = "database";
 
     if (!params.teamId && !params.teamIds) {
-      items = await this.fixturesFromEspn({
+      const live = await this.fixturesFromEspn({
         from,
         to,
         leagueId: params.leagueId,
       });
-      if (items) source = "live";
-    }
-
-    if (!items) {
-      items = await SportRepo.findFixtures({
-        from,
-        to,
-        leagueId: params.leagueId,
-        teamId: params.teamId,
-        teamIds: params.teamIds,
-        limit,
-        includeDemo: SPORTS_DEMO_MODE,
-      });
-    } else if (SPORTS_DEMO_MODE) {
-      // The live list comes from ESPN, which has never heard of the demo
-      // matches, so they are added from the database here.
-      const demo = await SportRepo.findFixtures({
-        from,
-        to,
-        leagueId: params.leagueId,
-        limit,
-        demoOnly: true,
-      });
-      items = [...items, ...demo].sort(
-        (a, b) =>
-          new Date(a.gameDate).getTime() - new Date(b.gameDate).getTime(),
-      );
+      if (live) {
+        const merged = new Map(stored.map((row) => [row.espnId, row]));
+        for (const row of live) merged.set(row.espnId, row);
+        items = [...merged.values()].sort(
+          (a, b) =>
+            new Date(a.gameDate).getTime() - new Date(b.gameDate).getTime(),
+        );
+        if (live.length || !stored.length) source = "live";
+      }
     }
 
     if (SPORTS_DEMO_MODE) {
@@ -151,7 +142,8 @@ export default class SportSvc {
             espnSlug: league.espnSlug,
             dates,
           });
-          if (board) await CacheUtil.set(key, board, LIVE_CACHE_SECONDS);
+          if (board && !board.incomplete)
+            await CacheUtil.set(key, board, LIVE_CACHE_SECONDS);
           return { league, board };
         }),
       );
