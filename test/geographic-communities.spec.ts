@@ -201,6 +201,29 @@ describe("bounded geographic category discovery", () => {
       prisma.chummeCategory.findMany = original;
     }
   });
+
+  it("keeps starters out of the whole-globe overview but in narrowed browsing", async () => {
+    const original = prisma.chummeCategory.findMany;
+    let query: any;
+    (prisma.chummeCategory as any).findMany = async (options: unknown) => {
+      query = options;
+      return [];
+    };
+    const excludesStarters = () =>
+      query.where.AND.some((filter: any) => filter.isStarter === false);
+    try {
+      await ChummeCategoryRepo.getAllCategories({ userId: "viewer" });
+      assert(excludesStarters());
+      await ChummeCategoryRepo.getAllCategories({ bounds: [116, 4, 127, 21] });
+      assert(!excludesStarters());
+      await ChummeCategoryRepo.getAllCategories({ country: "PH" });
+      assert(!excludesStarters());
+      await ChummeCategoryRepo.getAllCategories({ search: "Manila" });
+      assert(!excludesStarters());
+    } finally {
+      prisma.chummeCategory.findMany = original;
+    }
+  });
   it("accepts Philippine windows and windows across the international date line", () => {
     assert.deepEqual(parseCategoryBounds("116,4,127,22"), [116, 4, 127, 22]);
     const filters = categoryBrowseFilters({

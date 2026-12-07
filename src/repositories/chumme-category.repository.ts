@@ -122,6 +122,12 @@ export default class ChummeCategoryRepo {
           ...(params.publicOnly
             ? [{ OR: [{ keyPassword: null }, { keyPassword: "" }] }]
             : []),
+          // The whole-globe overview shows only real Circles, as it did before
+          // the geographic seed. Generated starters join in once the viewer
+          // narrows to a map area, a country or a search.
+          ...(params.bounds || params.country || params.search
+            ? []
+            : [{ isStarter: false }]),
         ],
       },
       include: {
@@ -530,6 +536,8 @@ export default class ChummeCategoryRepo {
       where: {
         deletedAt: null,
         chummeTraits: trait,
+        // Generated starters are browsed by map area, not in this flat list.
+        isStarter: false,
         ...CircleAccessSvc.visibleTo(userId),
       },
       select: this.getSpecializedSelect(isCommunities) as any,
