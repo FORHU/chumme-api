@@ -214,8 +214,6 @@ describe("bounded geographic category discovery", () => {
     try {
       await ChummeCategoryRepo.getAllCategories({ userId: "viewer" });
       assert(excludesStarters());
-      await ChummeCategoryRepo.getAllCategories({ bounds: [116, 4, 127, 21] });
-      assert(!excludesStarters());
       await ChummeCategoryRepo.getAllCategories({ country: "PH" });
       assert(!excludesStarters());
       await ChummeCategoryRepo.getAllCategories({ search: "Manila" });
@@ -224,6 +222,49 @@ describe("bounded geographic category discovery", () => {
       prisma.chummeCategory.findMany = original;
     }
   });
+
+  it("fills a map window with real Circles first, then starters found by design position", async () => {
+    const original = prisma.chummeCategory.findMany;
+    const originalTransaction = prisma.$transaction;
+    const queries: any[] = [];
+    let designLimit: unknown;
+    (prisma.chummeCategory as any).findMany = async (options: any) => {
+      queries.push(options);
+      return queries.length === 1
+        ? [{ id: "real" }]
+        : options.where.AND.at(-1).chummeVisualDesignId.in.map(
+            (id: string) => ({ id: `circle-${id}` }),
+          );
+    };
+    (prisma as any).$transaction = async (run: any) =>
+      run({
+        $executeRaw: async () => 0,
+        $queryRaw: async (_sql: unknown, ...values: unknown[]) => {
+          designLimit = values.at(-1);
+          return [{ id: "d1" }, { id: "d2" }];
+        },
+      });
+    try {
+      const circles = await ChummeCategoryRepo.getAllCategories({
+        limit: 3,
+        bounds: [116, 4, 127, 21],
+      });
+      assert.deepEqual(
+        circles.map((circle) => circle.id),
+        ["real", "circle-d1", "circle-d2"],
+      );
+      const [real, starters] = queries;
+      assert(real.where.AND.some((f: any) => f.isStarter === false));
+      assert.match(JSON.stringify(real.where.AND), /chummeVisualDesign/);
+      assert(starters.where.AND.some((f: any) => f.isStarter === true));
+      assert.equal(starters.take, 2);
+      assert.equal(designLimit, 4);
+    } finally {
+      prisma.chummeCategory.findMany = original;
+      prisma.$transaction = originalTransaction;
+    }
+  });
+
   it("accepts Philippine windows and windows across the international date line", () => {
     assert.deepEqual(parseCategoryBounds("116,4,127,22"), [116, 4, 127, 22]);
     const filters = categoryBrowseFilters({
