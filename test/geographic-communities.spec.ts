@@ -130,7 +130,11 @@ describe("large geographic community seeding", () => {
 
   it("preserves the topic when a locality name needs shortening", () => {
     const longPlace = { ...places[0], name: "Long locality name ".repeat(20) };
-    const record = geographicCommunityAt(planGeographicCommunities([longPlace], 1), 0, "owner");
+    const record = geographicCommunityAt(
+      planGeographicCommunities([longPlace], 1),
+      0,
+      "owner",
+    );
     assert(record.category.name.length <= 100);
     assert(record.category.name.endsWith(" · Neighbors"));
   });
@@ -182,7 +186,11 @@ describe("bounded geographic category discovery", () => {
       assert.equal(query.take, 2000);
       assert.deepEqual(query.cursor, { id: "last-circle" });
       assert.equal(query.skip, 1);
-      assert.deepEqual(query.orderBy, [{ createdAt: "desc" }, { id: "asc" }]);
+      assert.deepEqual(query.orderBy, [
+        { isStarter: "asc" },
+        { createdAt: "desc" },
+        { id: "asc" },
+      ]);
       assert.equal(query.where.deletedAt, null);
       assert.deepEqual(query.where.AND[1], { targetCountries: { has: "PH" } });
       assert.match(JSON.stringify(query.where.AND[0]), /PERSONAL/);

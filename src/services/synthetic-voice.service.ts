@@ -5,9 +5,11 @@ import FileSvc from "./file.service";
 import S3Util from "../utils/s3.util";
 import { BadRequestError, ForbiddenError } from "../utils/error.util";
 import { renderSyntheticVoice } from "../utils/synthetic-voice-audio.util";
+import GeminiTtsSvc from "./gemini-tts.service";
 
 export interface SyntheticVoice {
   name: string;
+  displayName?: string;
   languageCodes: string[];
   ssmlGender: string;
 }
@@ -25,9 +27,20 @@ const auth = new GoogleAuth({
   scopes: ["https://www.googleapis.com/auth/cloud-platform"],
 });
 
-/** Server-side Google TTS for authenticated users; keys never reach the app. */
+/** Server-side speech generation for authenticated users; keys never reach the app. */
 export default class SyntheticVoiceSvc {
   private static voicesCache?: { expiresAt: number; voices: SyntheticVoice[] };
+
+  static provider(): "google" | "gemini" {
+    const provider = (process.env.SYNTHETIC_VOICE_PROVIDER || "google")
+      .trim()
+      .toLowerCase();
+    if (provider !== "google" && provider !== "gemini")
+      throw new BadRequestError(
+        "Choose google or gemini as the speech provider",
+      );
+    return provider;
+  }
 
   static async request<T>(
     method: "GET" | "POST",
@@ -73,6 +86,7 @@ export default class SyntheticVoiceSvc {
   }
 
   static async voices(): Promise<SyntheticVoice[]> {
+    if (this.provider() === "gemini") return GeminiTtsSvc.voices();
     if (this.voicesCache && this.voicesCache.expiresAt > Date.now()) {
       return this.voicesCache.voices;
     }
@@ -114,29 +128,44 @@ export default class SyntheticVoiceSvc {
       ambience = await S3Util.getFile(file.fileUrl, 10 * 1024 * 1024);
     }
 
-    const response = await this.request<{ audioContent?: string }>(
-      "POST",
-      "/text:synthesize",
-      {
-        input: { text: input.text.trim() },
-        voice: { name: voice.name, languageCode: input.languageCode },
-        audioConfig: { audioEncoding: "MP3" },
-      },
-    );
-    if (!response.audioContent) {
-      throw Object.assign(new Error("Google returned no speech audio"), {
-        statusCode: 503,
-      });
+    const provider = this.provider();
+    let speech: Buffer;
+    let model: string | undefined;
+    if (provider === "gemini") {
+      const generated = await GeminiTtsSvc.synthesize(
+        input.text,
+        voice.name,
+        input.languageCode,
+      );
+      speech = generated.audio;
+      model = generated.model;
+    } else {
+      const response = await this.request<{ audioContent?: string }>(
+        "POST",
+        "/text:synthesize",
+        {
+          input: { text: input.text.trim() },
+          voice: { name: voice.name, languageCode: input.languageCode },
+          audioConfig: { audioEncoding: "MP3" },
+        },
+      );
+      if (!response.audioContent) {
+        throw Object.assign(new Error("Google returned no speech audio"), {
+          statusCode: 503,
+        });
+      }
+      speech = Buffer.from(response.audioContent, "base64");
     }
     const rendered = await renderSyntheticVoice(
-      Buffer.from(response.audioContent, "base64"),
+      speech,
       ambience,
       input.ambienceLevel ?? 0.15,
       maxSeconds,
     );
     const syntheticVoice = {
       version: 1,
-      provider: "google",
+      provider,
+      ...(model ? { model } : {}),
       label: "AI-generated",
       generatedBy: userId,
       voiceName: voice.name,

@@ -222,7 +222,8 @@ export default class ChummeCategoryRepo {
       },
       take: Math.max(1, Math.min(params.limit ?? 1000, 2000)),
       ...(params.after ? { cursor: { id: params.after }, skip: 1 } : {}),
-      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      // Real Circles first, then generated starters fill the rest of the page.
+      orderBy: [{ isStarter: "asc" }, { createdAt: "desc" }, { id: "asc" }],
     });
   }
 
@@ -533,7 +534,7 @@ export default class ChummeCategoryRepo {
       },
       select: this.getSpecializedSelect(isCommunities) as any,
       take: 1000,
-      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      orderBy: [{ isStarter: "asc" }, { createdAt: "desc" }, { id: "asc" }],
     });
   }
 

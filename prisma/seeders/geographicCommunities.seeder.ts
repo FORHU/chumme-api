@@ -227,6 +227,7 @@ export function geographicCommunityAt(
     discoveryKeywords: [],
     channelId: [],
     chummeVisualDesignId: designId,
+    isStarter: true,
   };
   const room: Prisma.ChummeSubCategoryCreateManyInput = {
     id: geographicId(`room:${key}`),

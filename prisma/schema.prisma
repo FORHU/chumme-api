@@ -165,6 +165,10 @@ model ChummeCategory {
   discoveryKeywords     String[]
   targetCountries       String[]                @default([])
   channelId             String[]                @default([])
+  /// Generated geographic starter Circle (scripts/seed_geographic_communities.ts).
+  /// Browse lists real Circles first and fills the rest with starters, so the
+  /// millions of starters never crowd out the Circles people made.
+  isStarter             Boolean                 @default(false)
   chummeVisualDesign    ChummeCategoryDesign?   @relation("CategoryDesign", fields: [chummeVisualDesignId], references: [id])
   owner                 User?                   @relation("ChummeCategoryOwner", fields: [ownerId], references: [id])
   accessGrants          ChummeCategoryAccess[]
@@ -181,6 +185,7 @@ model ChummeCategory {
   @@index([ownerId])
   @@index([targetCountries], type: Gin)
   @@index([createdAt(sort: Desc), id])
+  @@index([isStarter, createdAt(sort: Desc), id])
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "ChummeCategory_name_trgm_idx")
 }
 

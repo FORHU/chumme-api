@@ -4,6 +4,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import S3Util from "../../src/utils/s3.util";
+import { readSeedVoiceProvenance } from "../../src/utils/seed-voice-provenance.util";
 
 /**
  * Turns a folder of MP3s into reusable voice-note attachments for seeded chats.
@@ -48,7 +49,9 @@ function uuidV5(name: string, namespace: string = VOICE_NAMESPACE): string {
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
   return [
     hex.slice(0, 8),
     hex.slice(8, 12),
@@ -72,7 +75,7 @@ function resolveBinaries(): { ffmpeg: string | null; ffprobe: string | null } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require("ffmpeg-static");
-    ffmpeg = typeof mod === "string" ? mod : mod?.default ?? null;
+    ffmpeg = typeof mod === "string" ? mod : (mod?.default ?? null);
   } catch {
     ffmpeg = null;
   }
@@ -80,7 +83,7 @@ function resolveBinaries(): { ffmpeg: string | null; ffprobe: string | null } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require("ffprobe-static");
-    ffprobe = typeof mod === "string" ? mod : mod?.path ?? null;
+    ffprobe = typeof mod === "string" ? mod : (mod?.path ?? null);
   } catch {
     ffprobe = null;
   }
@@ -121,7 +124,19 @@ function extractWaveform(ffmpeg: string | null, file: string): number[] | null {
   try {
     const pcm = execFileSync(
       ffmpeg,
-      ["-v", "quiet", "-i", file, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+      [
+        "-v",
+        "quiet",
+        "-i",
+        file,
+        "-ac",
+        "1",
+        "-ar",
+        "8000",
+        "-f",
+        "s16le",
+        "-",
+      ],
       { maxBuffer: 256 * 1024 * 1024 },
     );
 
@@ -146,7 +161,9 @@ function extractWaveform(ffmpeg: string | null, file: string): number[] | null {
     const peak = Math.max(...buckets);
     if (peak <= 0) return null;
 
-    return buckets.map((v) => Math.round(Math.min(1, (v / peak) * 0.95 + 0.05) * 100) / 100);
+    return buckets.map(
+      (v) => Math.round(Math.min(1, (v / peak) * 0.95 + 0.05) * 100) / 100,
+    );
   } catch {
     return null;
   }
@@ -169,7 +186,9 @@ function syntheticWaveform(seed: string): number[] {
   // Taper the ends so it reads as an utterance rather than white noise.
   return Array.from({ length: WAVEFORM_BUCKETS }, (_, i) => {
     const envelope = Math.sin((Math.PI * (i + 0.5)) / WAVEFORM_BUCKETS);
-    return Math.round(Math.max(0.08, envelope * (0.45 + rand() * 0.55)) * 100) / 100;
+    return (
+      Math.round(Math.max(0.08, envelope * (0.45 + rand() * 0.55)) * 100) / 100
+    );
   });
 }
 
@@ -216,7 +235,9 @@ export async function prepareVoiceClips(
 
   const { ffmpeg, ffprobe } = resolveBinaries();
   if (!ffprobe) {
-    console.log("⚠️ ffprobe unavailable — falling back to estimated durations.");
+    console.log(
+      "⚠️ ffprobe unavailable — falling back to estimated durations.",
+    );
   }
   if (!ffmpeg) {
     console.log("⚠️ ffmpeg unavailable — falling back to synthetic waveforms.");
@@ -226,6 +247,7 @@ export async function prepareVoiceClips(
 
   for (const name of files) {
     const fullPath = path.join(assetsDir, name);
+    const syntheticVoice = readSeedVoiceProvenance(fullPath);
     const buffer = fs.readFileSync(fullPath);
     const ext = path.extname(name).toLowerCase();
 
@@ -235,7 +257,9 @@ export async function prepareVoiceClips(
     // with an ArrayBufferLike backing store that won't narrow to BinaryLike.
     const contentHash = crypto
       .createHash("sha256")
-      .update(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength))
+      .update(
+        new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
+      )
       .digest("hex")
       .slice(0, 16);
 
@@ -249,6 +273,20 @@ export async function prepareVoiceClips(
 
     if (existing?.fileUrl) {
       const meta = (existing.metaData ?? {}) as any;
+      if (syntheticVoice)
+        await prisma.file.update({
+          where: { id: existing.id },
+          data: {
+            metaData: {
+              ...meta,
+              seeded: true,
+              syntheticVoice: {
+                ...(meta.syntheticVoice || {}),
+                ...syntheticVoice,
+              },
+            },
+          },
+        });
       clips.push({
         fileId: existing.id,
         duration: Number(meta.duration) || 3,
@@ -279,14 +317,21 @@ export async function prepareVoiceClips(
       continue;
     }
 
+    const metaData = {
+      ...((existing?.metaData as Record<string, any>) || {}),
+      duration,
+      waveform,
+      seeded: true,
+      ...(syntheticVoice ? { syntheticVoice } : {}),
+    };
     await prisma.file.upsert({
       where: { id: fileId },
-      update: { fileUrl, metaData: { duration, waveform, seeded: true } },
+      update: { fileUrl, metaData },
       create: {
         id: fileId,
         filename: name,
         fileUrl,
-        metaData: { duration, waveform, seeded: true },
+        metaData,
       },
     });
 
