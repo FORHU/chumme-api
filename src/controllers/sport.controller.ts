@@ -42,6 +42,20 @@ export default class SportCtrl {
           message: "`from` must be earlier than `to`",
         });
       }
+      const now = new Date();
+      const from = value.from ?? new Date(now.getTime() - 7 * 86400_000);
+      const to = value.to ?? new Date(now.getTime() + 7 * 86400_000);
+      if (from > to)
+        return res.status(400).json({
+          success: false,
+          message: "`from` must be earlier than `to`",
+        });
+      if (to.getTime() - from.getTime() > 31 * 86400_000) {
+        return res.status(400).json({
+          success: false,
+          message: "Choose a sports window of at most 31 days",
+        });
+      }
 
       const { followedOnly, ...params } = value;
       const teamIds = followedOnly

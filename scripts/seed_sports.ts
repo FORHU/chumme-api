@@ -44,6 +44,10 @@ async function main() {
       console.log(
         `  ${r.league.padEnd(28)} ${r.events} fixture(s)${r.skipped ? `, ${r.skipped} skipped` : ""}`,
       );
+      if (r.incomplete)
+        console.warn(
+          `  ${r.league}: some days could not be fetched. Run the seed again to finish this window.`,
+        );
     }
 
     if (fixtures === 0) {
