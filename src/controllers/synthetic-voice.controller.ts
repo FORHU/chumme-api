@@ -18,7 +18,7 @@ export default class SyntheticVoiceCtrl {
     } catch (error: any) {
       return res.status(error.statusCode || 500).json({
         message:
-          "Could not load Google voices. Check the TTS configuration and try again.",
+          "Could not load voices. Check the TTS configuration and try again.",
       });
     }
   }
