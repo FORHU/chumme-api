@@ -614,7 +614,9 @@ async function ensureAvatar(
   });
 }
 
-export async function ensurePersonas(prisma: PrismaClient): Promise<SeededPersona[]> {
+export async function ensurePersonas(
+  prisma: PrismaClient,
+): Promise<SeededPersona[]> {
   const seeded: SeededPersona[] = [];
 
   for (const persona of PERSONAS) {
