@@ -1,6 +1,8 @@
 import RoomMessageSvc from "../services/room-message.service";
 import CircleAccessSvc from "../services/circle-access.service";
 import RoomMediaPolicySvc from "../services/room-media-policy.service";
+import RoomMessagePinSvc from "../services/room-message-pin.service";
+import { RoomMessageKind } from "../repositories/room-message.repository";
 import { Request, Response } from "express";
 import Joi from "joi";
 
@@ -21,6 +23,10 @@ export default class RoomMessageCtrl {
       waveform: Joi.array().items(Joi.number()).optional(),
       // Checked field by field in RoomMessageSvc (parseMessageAttachment).
       attachment: Joi.object().unknown(true).optional(),
+      isPost: Joi.boolean().optional(),
+      imageMessageId: Joi.string().uuid().optional(),
+      imageWidth: Joi.number().min(1).optional(),
+      imageHeight: Joi.number().min(1).optional(),
     });
 
     const { error, value } = schema.validate(req.body);
@@ -74,12 +80,16 @@ export default class RoomMessageCtrl {
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
     const parentMessageId = req.query.parentMessageId as string;
+    // `chat` (no posts) or `posts` (the Posts feed). Absent: both, as older
+    // builds expect.
+    const kind = (req.query.kind as RoomMessageKind) || "all";
 
     const schema = Joi.object({
       chummeSubCategoryId: Joi.string().required(),
       page: Joi.number().min(1).optional(),
       limit: Joi.number().min(1).max(50).optional(),
       parentMessageId: Joi.string().uuid().optional(),
+      kind: Joi.string().valid("all", "chat", "posts"),
     });
 
     const { error } = schema.validate({
@@ -87,6 +97,7 @@ export default class RoomMessageCtrl {
       page,
       limit,
       parentMessageId,
+      kind,
     });
     if (error) {
       return res.status(400).json({ message: error.message });
@@ -100,6 +111,7 @@ export default class RoomMessageCtrl {
         page,
         limit,
         parentMessageId,
+        kind,
       );
       return res.json({
         success: true,
@@ -110,6 +122,25 @@ export default class RoomMessageCtrl {
           hasMore: response?.length === limit,
         },
       });
+    } catch (err: any) {
+      return res
+        .status(err.statusCode || 400)
+        .json({ message: err.message || err });
+    }
+  }
+
+  /**
+   * The room's pinned messages, newest pin first. Pinning and unpinning go
+   * over the socket (`set_message_pinned`) so the room updates live.
+   */
+  static async getPinnedMessages(req: Request, res: Response) {
+    const userId = (req as any).user.id;
+    const { chummeSubCategoryId } = req.params;
+
+    try {
+      await CircleAccessSvc.assertRoomAccess(chummeSubCategoryId, userId);
+      const pins = await RoomMessagePinSvc.list(chummeSubCategoryId);
+      return res.json({ success: true, data: pins });
     } catch (err: any) {
       return res
         .status(err.statusCode || 400)

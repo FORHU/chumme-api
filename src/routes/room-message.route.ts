@@ -17,6 +17,7 @@ router.get(
   "/:chummeSubCategoryId/media-limits",
   RoomMessageCtrl.getMediaLimits,
 );
+router.get("/:chummeSubCategoryId/pins", RoomMessageCtrl.getPinnedMessages);
 router.get("/:chummeSubCategoryId", RoomMessageCtrl.getRoomMessages);
 router.delete("/:id", RoomMessageCtrl.removeMessage);
 

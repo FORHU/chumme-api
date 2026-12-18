@@ -5,6 +5,7 @@ import RoomUserChatSvc from "../../services/room-user-chat.service";
 import RoomMessageSvc from "../../services/room-message.service";
 import RoomMessageReactionSvc from "../../services/room-message-reaction.service";
 import RoomMediaPolicySvc from "../../services/room-media-policy.service";
+import RoomMessagePinSvc from "../../services/room-message-pin.service";
 import CircleCacheSvc from "../../services/circle-cache.service";
 import { PresenceBatcher } from "../../utils/presence-batcher";
 import ChatWonderSvc from "../../services/chat-wonder.service";
@@ -114,8 +115,16 @@ export const registerRoomHandlers = (
         duration,
         waveform,
         attachment,
+        isPost,
+        imageMessageId,
+        imageWidth,
+        imageHeight,
       } = data;
-      if (!room_id || !message || message.trim() === "") {
+      const text = typeof message === "string" ? message : "";
+      // A post with a photo or video may go without a caption.
+      const hasPostMedia =
+        isPost === true && !!(imageMessageId || videoMessageId);
+      if (!room_id || (text.trim() === "" && !hasPostMedia)) {
         return socket.emit("not_allowed", {
           message: "Missing required fields",
         });
@@ -125,13 +134,17 @@ export const registerRoomHandlers = (
       const newMessage = await RoomMessageSvc.createMessage({
         chummeSubCategoryId: room_id,
         userId: socket.user.id,
-        content: message,
+        content: text,
         voiceMessageId,
         videoMessageId,
         parentMessageId,
         duration,
         waveform,
         attachment,
+        isPost: isPost === true,
+        imageMessageId,
+        imageWidth,
+        imageHeight,
       });
 
       // 2. Map message for frontend
@@ -152,14 +165,15 @@ export const registerRoomHandlers = (
       });
 
       logger.debug(
-        `[Circles] Message from ${socket.user.id} in ${roomName} (${message.length} chars)`,
+        `[Circles] ${isPost === true ? "Post" : "Message"} from ${socket.user.id} in ${roomName} (${text.length} chars)`,
       );
 
-      // 5. If message mentions @chumme, invoke AI and broadcast its reply
-      if (message.toLowerCase().includes("@chumme")) {
+      // 5. If message mentions @chumme, invoke AI and broadcast its reply.
+      // Not for posts: the answer would land in the chat, away from the post.
+      if (isPost !== true && text.toLowerCase().includes("@chumme")) {
         (async () => {
           try {
-            const strippedInput = message.replace(/@chumme/gi, "").trim();
+            const strippedInput = text.replace(/@chumme/gi, "").trim();
             if (!strippedInput) return;
 
             const sessionId =
@@ -248,6 +262,50 @@ export const registerRoomHandlers = (
           ok: false,
           messageId,
           message: err?.statusCode ? err.message : "Failed to react",
+        });
+      }
+    },
+  );
+
+  /**
+   * PIN / UNPIN A MESSAGE
+   *
+   * `{ room_id, messageId, pinned }`. Community Admins only. Broadcasts the
+   * room's full pin list, newest first, as `room_pins_updated`; the sender
+   * gets it too, plus an ack if they asked for one.
+   */
+  socket.on(
+    "set_message_pinned",
+    async (data: any, ack?: (response: unknown) => void) => {
+      const reply = typeof ack === "function" ? ack : () => {};
+      const room_id = data?.room_id;
+      const messageId = data?.messageId;
+      try {
+        if (
+          typeof room_id !== "string" ||
+          typeof messageId !== "string" ||
+          typeof data?.pinned !== "boolean"
+        ) {
+          return reply({ ok: false, message: "Missing required fields" });
+        }
+
+        const pins = await RoomMessagePinSvc.setPinned({
+          roomId: room_id,
+          messageId,
+          userId: socket.user.id,
+          pinned: data.pinned,
+        });
+
+        io.to(room_id).emit("room_pins_updated", { room_id, pins });
+        reply({ ok: true, messageId, pins });
+      } catch (err: any) {
+        if (!err?.statusCode || err.statusCode >= 500) {
+          logger.error("[Circles] Set pinned error:", err);
+        }
+        reply({
+          ok: false,
+          messageId,
+          message: err?.statusCode ? err.message : "Failed to update the pin",
         });
       }
     },
