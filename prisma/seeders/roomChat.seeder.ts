@@ -94,7 +94,7 @@ export function seedFrom(str: string): number {
  * never receive mail, and the password set at creation is a throwaway random
  * value nobody holds, so none of them is loggable-into.
  */
-const PERSONAS = [
+export const PERSONAS = [
   { username: "mira_dlc", name: "Mira de la Cruz", nationality: "PH" },
   { username: "kenji.aoki", name: "Kenji Aoki", nationality: "JP" },
   { username: "tashaB", name: "Tasha Brooks", nationality: "US" },
@@ -137,7 +137,7 @@ const PERSONAS = [
   { username: "yuki.tnk", name: "Yuki Tanaka", nationality: "JP" },
 ] as const;
 
-type SeededPersona = { id: string; username: string };
+export type SeededPersona = { id: string; username: string };
 
 /**
  * Conversation bursts. Each inner array is one coherent exchange rather than a
@@ -614,7 +614,7 @@ async function ensureAvatar(
   });
 }
 
-async function ensurePersonas(prisma: PrismaClient): Promise<SeededPersona[]> {
+export async function ensurePersonas(prisma: PrismaClient): Promise<SeededPersona[]> {
   const seeded: SeededPersona[] = [];
 
   for (const persona of PERSONAS) {
