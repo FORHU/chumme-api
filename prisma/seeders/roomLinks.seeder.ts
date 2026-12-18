@@ -39,7 +39,7 @@ import {
  * slot's link when the pool has changed.
  */
 
-type LinkPlatform = "tiktok" | "instagram" | "facebook";
+export type LinkPlatform = "tiktok" | "instagram" | "facebook";
 
 type SocialLink = {
   url: string;
@@ -92,9 +92,9 @@ const FACEBOOK_PATTERNS = [
  * (they're valid, just unwanted) wherever they come from — the curated file or
  * the ingested feed.
  */
-const DISABLED_PLATFORMS = new Set<LinkPlatform>(["instagram"]);
+export const DISABLED_PLATFORMS = new Set<LinkPlatform>(["instagram"]);
 
-function classify(url: string): LinkPlatform | null {
+export function classify(url: string): LinkPlatform | null {
   if (TIKTOK_PATTERNS.some((p) => p.test(url))) return "tiktok";
   if (INSTAGRAM_PATTERN.test(url)) return "instagram";
   if (FACEBOOK_PATTERNS.some((p) => p.test(url))) return "facebook";
