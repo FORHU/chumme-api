@@ -1,9 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 
-export async function seedArtists(prisma: PrismaClient) {
-  console.log("🌱 Seeding Consolidated & Complete Artist List...");
-
-  const artistsData = [
+/** Exported so scoped seeders (e.g. blackpinkBroome.seeder) reuse these rows. */
+export const ARTISTS_DATA = [
       {
             "id": "c92efa7e-f38e-4798-b12f-6d932c690720",
             "name": "BTS",
@@ -302,6 +300,11 @@ export async function seedArtists(prisma: PrismaClient) {
             "socialFeedItemCount": 21
       }
 ];
+
+export async function seedArtists(prisma: PrismaClient) {
+  console.log("🌱 Seeding Consolidated & Complete Artist List...");
+
+  const artistsData = ARTISTS_DATA;
 
   for (const artist of artistsData) {
     await prisma.chummeArtist.upsert({
