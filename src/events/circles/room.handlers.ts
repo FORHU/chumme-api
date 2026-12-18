@@ -115,16 +115,13 @@ export const registerRoomHandlers = (
         duration,
         waveform,
         attachment,
-        isPost,
         imageMessageId,
         imageWidth,
         imageHeight,
       } = data;
       const text = typeof message === "string" ? message : "";
-      // A post with a photo or video may go without a caption.
-      const hasPostMedia =
-        isPost === true && !!(imageMessageId || videoMessageId);
-      if (!room_id || (text.trim() === "" && !hasPostMedia)) {
+      // A photo post may go without a caption.
+      if (!room_id || (text.trim() === "" && !imageMessageId)) {
         return socket.emit("not_allowed", {
           message: "Missing required fields",
         });
@@ -141,7 +138,6 @@ export const registerRoomHandlers = (
         duration,
         waveform,
         attachment,
-        isPost: isPost === true,
         imageMessageId,
         imageWidth,
         imageHeight,
@@ -165,12 +161,12 @@ export const registerRoomHandlers = (
       });
 
       logger.debug(
-        `[Circles] ${isPost === true ? "Post" : "Message"} from ${socket.user.id} in ${roomName} (${text.length} chars)`,
+        `[Circles] Message from ${socket.user.id} in ${roomName} (${text.length} chars)`,
       );
 
-      // 5. If message mentions @chumme, invoke AI and broadcast its reply.
-      // Not for posts: the answer would land in the chat, away from the post.
-      if (isPost !== true && text.toLowerCase().includes("@chumme")) {
+      // 5. If message mentions @chumme, invoke AI and broadcast its reply,
+      // as a comment under the post that asked (or under that post's post).
+      if (text.toLowerCase().includes("@chumme")) {
         (async () => {
           try {
             const strippedInput = text.replace(/@chumme/gi, "").trim();
@@ -195,6 +191,9 @@ export const registerRoomHandlers = (
               authorId: socket.user.id,
               content: parsed.message,
               isSystem: true,
+              // Every top-level message is a post in the room's feed; the
+              // answer belongs in its comments, not as a post of its own.
+              parentMessageId: newMessage.parentMessageId ?? newMessage.id,
             });
 
             const mappedAiMessage =

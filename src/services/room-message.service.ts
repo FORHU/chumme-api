@@ -1,6 +1,4 @@
-import RoomMessageRepo, {
-  RoomMessageKind,
-} from "../repositories/room-message.repository";
+import RoomMessageRepo from "../repositories/room-message.repository";
 import RoomUserChatRepo from "../repositories/room-user-chat.repository";
 import RoomMediaPolicySvc from "./room-media-policy.service";
 import ReplyPushSvc from "./reply-push.service";
@@ -32,9 +30,10 @@ export default class RoomMessageSvc {
     waveform?: number[];
     /** A KLIPY GIF or sticker; checked by parseMessageAttachment. */
     attachment?: unknown;
-    /** A post in the room's Posts feed. Community Admins only. */
-    isPost?: boolean;
-    /** A post's photo: a File uploaded under the `images` category. */
+    /**
+     * A photo: a File uploaded under the `images` category. Community
+     * Admins only, like video, and only on a top-level message (a post).
+     */
     imageMessageId?: string;
     /** The photo's pixel size, client-reported, for laying the card out. */
     imageWidth?: number;
@@ -47,7 +46,7 @@ export default class RoomMessageSvc {
         "A message can carry a GIF or sticker, or a voice note or video — not both",
       );
     }
-    this.assertPostShape(data, attachment != null);
+    this.assertImageShape(data, attachment != null);
 
     // 1. Verify user is a member of the room
     const isMember = await RoomUserChatRepo.isMember(
@@ -61,7 +60,6 @@ export default class RoomMessageSvc {
     }
 
     // 2. If it's a reply, verify parent message exists and belongs to the same room
-    let parentIsPost = false;
     if (data.parentMessageId) {
       const parent = await RoomMessageRepo.findMessageById(
         data.parentMessageId,
@@ -70,22 +68,19 @@ export default class RoomMessageSvc {
       if (parent.chummeSubCategoryId !== data.chummeSubCategoryId) {
         throw new Error("Parent message does not belong to this room");
       }
-      parentIsPost = parent.isPost;
     }
 
-    // 2b. Posts are the Community Admin's, like video.
-    if (data.isPost) {
+    // 2b. Photos are the Community Admin's, like video.
+    if (data.imageMessageId) {
       const isAdmin = await RoomMediaPolicySvc.isCommunityAdmin(
         data.chummeSubCategoryId,
         data.userId,
       );
       if (!isAdmin) {
         throw new ForbiddenError(
-          "Only the community admin can post in this room",
+          "Only the community admin can share photos in this room",
         );
       }
-    }
-    if (data.imageMessageId) {
       await this.assertOwnImage(data.imageMessageId, data.userId);
       const width = Number(data.imageWidth);
       const height = Number(data.imageHeight);
@@ -156,7 +151,6 @@ export default class RoomMessageSvc {
       videoMessageId: data.videoMessageId,
       imageMessageId: data.imageMessageId,
       parentMessageId: data.parentMessageId,
-      isPost: data.isPost ?? false,
       attachment,
     });
 
@@ -164,20 +158,16 @@ export default class RoomMessageSvc {
     // and the sender shouldn't wait on FCM.
     if (message.parentMessageId) void ReplyPushSvc.notify(message);
 
-    // A comment on a post, so the app files it under the post, not the chat,
-    // even when the post isn't on screen.
-    return { ...message, parentIsPost };
+    return message;
   }
 
   /**
-   * What a post may carry, and that only a post carries a photo. A post is
-   * top level (its replies are its comments), has a caption or a photo or a
-   * video, and nothing else: no voice note, no GIF.
+   * Every top-level message is a post in the room's feed; its replies are its
+   * comments. A photo goes on a post only (not a comment), alone: no voice
+   * note, video or GIF beside it. Its caption may be empty.
    */
-  static assertPostShape(
+  static assertImageShape(
     data: {
-      content?: unknown;
-      isPost?: boolean;
       imageMessageId?: string;
       voiceMessageId?: string;
       videoMessageId?: string;
@@ -185,28 +175,14 @@ export default class RoomMessageSvc {
     },
     hasAttachment: boolean,
   ) {
-    if (!data.isPost) {
-      if (data.imageMessageId) {
-        throw new BadRequestError("Photos can only be shared in a post");
-      }
-      return;
-    }
+    if (!data.imageMessageId) return;
     if (data.parentMessageId) {
-      throw new BadRequestError("A post can't be a reply");
+      throw new BadRequestError("Photos can be posted, not commented");
     }
-    if (data.voiceMessageId || hasAttachment) {
+    if (data.voiceMessageId || data.videoMessageId || hasAttachment) {
       throw new BadRequestError(
-        "A post can carry a photo or a video, not a voice note or GIF",
+        "A post can carry one photo, video, voice note or GIF",
       );
-    }
-    if (data.imageMessageId && data.videoMessageId) {
-      throw new BadRequestError(
-        "A post can carry a photo or a video, not both",
-      );
-    }
-    const caption = typeof data.content === "string" ? data.content.trim() : "";
-    if (!caption && !data.imageMessageId && !data.videoMessageId) {
-      throw new BadRequestError("A post needs a caption, a photo or a video");
     }
   }
 
@@ -265,7 +241,6 @@ export default class RoomMessageSvc {
     page: number = 1,
     limit: number = 20,
     parentMessageId?: string,
-    kind: RoomMessageKind = "all",
   ) {
     // 1. Verify membership
     const isMember = await RoomUserChatRepo.isMember(
@@ -284,7 +259,6 @@ export default class RoomMessageSvc {
       page,
       limit,
       parentMessageId,
-      kind,
     );
     return this.withImageNotes(messages);
   }

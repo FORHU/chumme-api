@@ -589,11 +589,9 @@ model RoomMessage {
   /// See room-message-attachment.util.ts. Content stays "GIF" / "Sticker" so
   /// older builds still show something.
   attachment          Json?
-  /// A Community Admin's post in the room's Posts feed (photo, video or text),
-  /// shown as a card rather than in the chat. Its comments are its replies
-  /// (parentMessageId). Posts never appear in the chat list.
-  isPost              Boolean               @default(false)
-  /// A post's photo. Community Admins only, and only on posts.
+  /// A photo. Community Admins only, like video, and only on a top-level
+  /// message: every top-level message is a post in the room's feed, and its
+  /// replies are its comments.
   imageMessageId      String?
   /// Set while the message is pinned to the top of the room by a Community
   /// Admin. At most RoomMessagePinSvc.MAX_PINS per room.
@@ -616,7 +614,6 @@ model RoomMessage {
   @@index([chummeSubCategoryId, createdAt])
   @@index([authorId, createdAt])
   @@index([parentMessageId, createdAt])
-  @@index([chummeSubCategoryId, isPost, createdAt])
   @@index([chummeSubCategoryId, pinnedAt])
 }
 

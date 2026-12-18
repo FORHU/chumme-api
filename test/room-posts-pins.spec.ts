@@ -33,49 +33,38 @@ describe("Circle room posts and pins", function () {
     throw new Error("expected a rejection");
   };
 
-  describe("assertPostShape", () => {
+  describe("assertImageShape", () => {
     const shape =
       (data: Record<string, unknown>, hasAttachment = false) =>
       () =>
-        RoomMessageSvc.assertPostShape(data as any, hasAttachment);
+        RoomMessageSvc.assertImageShape(data as any, hasAttachment);
 
-    it("lets a post through with only a caption, a photo or a video", () => {
-      expect(shape({ isPost: true, content: "Tour dates" })).not.to.throw();
+    it("lets a photo post through on its own", () => {
+      expect(shape({ imageMessageId: "f1" })).not.to.throw();
+    });
+
+    it("refuses a photo as a comment", () => {
+      expect(shape({ imageMessageId: "f1", parentMessageId: "m1" })).to.throw(
+        /posted, not commented/,
+      );
+    });
+
+    it("refuses a photo beside a voice note, video or GIF", () => {
+      expect(shape({ imageMessageId: "f1", voiceMessageId: "f2" })).to.throw(
+        /one photo, video, voice note or GIF/,
+      );
+      expect(shape({ imageMessageId: "f1", videoMessageId: "f2" })).to.throw(
+        /one photo, video, voice note or GIF/,
+      );
+      expect(shape({ imageMessageId: "f1" }, true)).to.throw(
+        /one photo, video, voice note or GIF/,
+      );
+    });
+
+    it("leaves messages without a photo alone", () => {
       expect(
-        shape({ isPost: true, content: "", imageMessageId: "f1" }),
+        shape({ voiceMessageId: "f1", parentMessageId: "m1" }),
       ).not.to.throw();
-      expect(shape({ isPost: true, videoMessageId: "f1" })).not.to.throw();
-    });
-
-    it("refuses an empty post", () => {
-      expect(shape({ isPost: true, content: "   " })).to.throw(
-        /caption, a photo or a video/,
-      );
-    });
-
-    it("refuses a photo outside a post", () => {
-      expect(shape({ content: "hi", imageMessageId: "f1" })).to.throw(
-        /only be shared in a post/,
-      );
-    });
-
-    it("refuses a post that is a reply, a voice note, a GIF, or photo plus video", () => {
-      expect(
-        shape({ isPost: true, content: "x", parentMessageId: "m1" }),
-      ).to.throw(/can't be a reply/);
-      expect(shape({ isPost: true, voiceMessageId: "f1" })).to.throw(
-        /not a voice note or GIF/,
-      );
-      expect(shape({ isPost: true, content: "x" }, true)).to.throw(
-        /not a voice note or GIF/,
-      );
-      expect(
-        shape({ isPost: true, imageMessageId: "f1", videoMessageId: "f2" }),
-      ).to.throw(/not both/);
-    });
-
-    it("leaves ordinary chat messages alone", () => {
-      expect(shape({ content: "hello" })).not.to.throw();
     });
   });
 

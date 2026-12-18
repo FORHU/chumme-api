@@ -45,13 +45,6 @@ const messageInclude = {
   },
 } satisfies Prisma.RoomMessageInclude;
 
-/**
- * Which top-level messages a room read returns. `chat`: the conversation, no
- * posts. `posts`: the Posts feed only. `all`: both, as before posts existed,
- * for builds that don't ask.
- */
-export type RoomMessageKind = "all" | "chat" | "posts";
-
 export default class RoomMessageRepo {
   /**
    * Create a new message in a room
@@ -65,14 +58,13 @@ export default class RoomMessageRepo {
     imageMessageId?: string;
     parentMessageId?: string;
     isSystem?: boolean;
-    isPost?: boolean;
     attachment?: MessageAttachment;
   }) {
     return prisma.roomMessage.create({
       data: {
         chummeSubCategoryId: data.chummeSubCategoryId,
         authorId: data.authorId,
-        // `??`, not `||`: a post may have no caption.
+        // `??`, not `||`: a photo post may have no caption.
         content: data.content ?? null,
         voiceMessageId: data.voiceMessageId || null,
         videoMessageId: data.videoMessageId || null,
@@ -80,7 +72,6 @@ export default class RoomMessageRepo {
         ...(data.attachment ? { attachment: data.attachment } : {}),
         parentMessageId: data.parentMessageId || null,
         isSystem: data.isSystem ?? false,
-        isPost: data.isPost ?? false,
       },
       include: messageInclude,
     });
@@ -94,7 +85,6 @@ export default class RoomMessageRepo {
     page: number = 1,
     limit: number = 20,
     parentMessageId?: string,
-    kind: RoomMessageKind = "all",
   ) {
     const skip = (page - 1) * limit;
 
@@ -102,10 +92,6 @@ export default class RoomMessageRepo {
       where: {
         chummeSubCategoryId,
         parentMessageId: parentMessageId || null, // Top level messages if no parentId
-        // A thread is a thread whatever its parent is, so `kind` only narrows
-        // the top level.
-        ...(!parentMessageId && kind === "chat" ? { isPost: false } : {}),
-        ...(!parentMessageId && kind === "posts" ? { isPost: true } : {}),
       },
       skip,
       take: limit,
