@@ -1,5 +1,12 @@
 # Voice note seed assets
 
+For generated audio, keep the neighboring `<filename>.mp3.json` disclosure
+sidecar with each MP3. The seeder preserves `syntheticVoice` metadata so the app
+shows **AI-generated**, including on previously uploaded clips. Generate local
+Gemini clips with `npm run voice:generate:seeds`; see
+[`docs/synthetic-voice.md`](../../../docs/synthetic-voice.md) for the manifest
+and background-audio options. Generation alone does not seed database messages.
+
 Drop audio clips here and the chat seeder will attach them to seeded messages as
 voice notes.
 

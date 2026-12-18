@@ -138,6 +138,7 @@ jobs:
           MAILER_PASSWORD: ${{ secrets.MAILER_PASSWORD }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
           ACCESS_TOKEN_EXPIRY: ${{ vars.ACCESS_TOKEN_EXPIRY || secrets.ACCESS_TOKEN_EXPIRY }}
           AWS_S3_BUCKET_NAME: ${{ vars.AWS_S3_BUCKET_NAME || secrets.AWS_S3_BUCKET_NAME }}
           S3_CDN_URL: ${{ vars.S3_CDN_URL || secrets.S3_CDN_URL }}
@@ -172,6 +173,7 @@ jobs:
 
           for k in ACCESS_TOKEN_SECRET REFRESH_TOKEN_SECRET MAILER_PASSWORD \
                    YOUTUBE_API_KEY GOOGLE_TRANSLATE_API_KEY \
+                   FIREBASE_SERVICE_ACCOUNT_BASE64 \
                    ACCESS_TOKEN_EXPIRY AWS_S3_BUCKET_NAME S3_CDN_URL \
                    CHAT_WONDER_API_URL CORS_ORIGINS GOOGLE_CLIENT_ID \
                    GOOGLE_ANDROID_CLIENT_ID MAILER_EMAIL \
@@ -187,9 +189,13 @@ jobs:
 
           echo "::notice::wrote $(grep -c . env.tmp) env keys"
 
+          # Intelligent-Tiering: Standard caps a value at 4 KB, and the
+          # Firebase service account alone is ~3.2 KB of base64. AWS moves the
+          # parameter to the Advanced tier (8 KB, $0.05/month) only when needed.
           aws ssm put-parameter \
             --name "${{ env.ENV_PARAM }}" \
             --type SecureString --overwrite \
+            --tier Intelligent-Tiering \
             --value "file://env.tmp" \
             --region "${{ env.AWS_REGION }}" > /dev/null
           rm -f env.tmp

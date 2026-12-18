@@ -80,6 +80,35 @@ export async function seedUsers(prisma: PrismaClient) {
       isEmailVerified: true,
       onboardingCompleted: true,
     },
+    // Sample accounts for testing Circle ownership, invitations and
+    // membership applications (docs/community-growth.md) from both sides.
+    {
+      email: "sample.owner@test.com",
+      username: "SampleOwner",
+      name: "Sample Circle Owner",
+      role: UserRole.USER,
+      password: "Sample12345!",
+      isEmailVerified: true,
+      onboardingCompleted: true,
+    },
+    {
+      email: "sample.member@test.com",
+      username: "SampleMember",
+      name: "Sample Member",
+      role: UserRole.USER,
+      password: "Sample12345!",
+      isEmailVerified: true,
+      onboardingCompleted: true,
+    },
+    {
+      email: "sample.applicant@test.com",
+      username: "SampleApplicant",
+      name: "Sample Applicant",
+      role: UserRole.USER,
+      password: "Sample12345!",
+      isEmailVerified: true,
+      onboardingCompleted: true,
+    },
   ];
 
   for (const userData of users) {

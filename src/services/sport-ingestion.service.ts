@@ -11,8 +11,8 @@ import {
 /**
  * Pulls fixtures and live scores from ESPN into SportTeam / SportEvent.
  *
- * One scoreboard request per league per sync — see the host note in
- * `espn.util.ts` for why that is possible at all.
+ * Current scoreboards use one request per league. History windows use bounded,
+ * cached daily requests because the provider rejects ranges for some sports.
  */
 
 /**
@@ -140,10 +140,13 @@ export interface LeagueSyncResult {
   league: string;
   events: number;
   skipped: number;
+  /** A missing provider day should be retried, rather than marked as synced. */
+  incomplete?: boolean;
   /** Fixtures whose score or status moved — what a system message reacts to. */
   changed: {
     eventId: string;
     espnId: string;
+    gameDate: Date;
     from: SportEventStatus;
     to: SportEventStatus;
     score: string;
@@ -182,6 +185,7 @@ export default class SportIngestionSvc {
       dates,
     });
 
+    result.incomplete = !board || board.incomplete === true;
     if (!board?.events?.length) return result;
 
     for (const event of board.events) {
@@ -248,6 +252,7 @@ export default class SportIngestionSvc {
         ? {
             eventId: saved.id,
             espnId: fixture.espnId,
+            gameDate: fixture.gameDate,
             from: existing.status,
             to: fixture.status,
             score: `${fixture.homeScore}-${fixture.awayScore}`,
@@ -282,7 +287,7 @@ export default class SportIngestionSvc {
     });
   }
 
-  /** Every active league, one scoreboard call each. Used by the poller. */
+  /** Retrieve and persist every active league's requested scoreboard window. */
   static async syncAllActiveLeagues(
     dates?: string,
   ): Promise<LeagueSyncResult[]> {
@@ -297,12 +302,14 @@ export default class SportIngestionSvc {
   }
 
   /**
-   * Pulls a forward window so the fixtures screen has something to show before
-   * any match goes live. `days` is capped by ESPN's own range handling.
+   * Populate the retained past week as well as the upcoming schedule.
    */
   static async backfillUpcoming(days = 14): Promise<LeagueSyncResult[]> {
-    const from = new Date();
-    const to = new Date(from.getTime() + days * 24 * 60 * 60 * 1000);
+    if (!Number.isInteger(days) || days < 0 || days > 24)
+      throw new Error("Choose 0–24 upcoming backfill days");
+    const now = new Date();
+    const from = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const to = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
     return this.syncAllActiveLeagues(toEspnDateRange(from, to));
   }
 }

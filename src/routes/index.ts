@@ -1,4 +1,5 @@
 import express from "express";
+import communityGrowthRoute from "./community-growth.route";
 import chummeArtistPersonaRoute from "./artist-persona.routes";
 import ingestionScheduleRoute from "./social-ingestion-schedule.route";
 
@@ -29,11 +30,13 @@ import playlistRoute from "./playlist.route";
 import musicRecordRoute from "./music-record.route";
 import musicStudioRoute from "./music-studio.route";
 import musicLibraryRoute from "./music-library.route";
+import syntheticVoiceRoute from "./synthetic-voice.route";
 import mediaRoute from "./media.route";
 import apkRoute from "./web/apk.route";
 import searchRoute from "./search.route";
 import sportRoute from "./sport.route";
 import reportRoute from "./report.route";
+import deviceRoute from "./device.route";
 
 import systemRoute from "./system.route";
 import socialAccountRoute from "./net-communities/session-social-account.route";
@@ -49,6 +52,7 @@ const router = express.Router();
 // ... existing routes
 
 router.use("/v1/system", systemRoute);
+router.use("/v1/community", communityGrowthRoute);
 router.use("/v1/session-social-accounts", socialAccountRoute);
 router.use("/v1/youtube", youtubeRoute);
 router.use("/v1/monitoring", monitoringRoute);
@@ -65,6 +69,7 @@ router.use("/v1/auth", authRoute);
 router.use("/v1/chat", chatRoutes);
 router.use("/v1/users", userRoute);
 router.use("/v1/reports", reportRoute);
+router.use("/v1/devices", deviceRoute);
 router.use("/v1/posts", postRoute);
 router.use("/v1/user-chat", RoomUserChatRoute);
 
@@ -95,6 +100,7 @@ router.use("/v1/music-studios", musicStudioRoute);
 router.use("/v1/music-library", musicLibraryRoute);
 router.use("/v1/media", mediaRoute);
 router.use("/v1/sports", sportRoute);
+router.use("/v1/synthetic-voice", syntheticVoiceRoute);
 router.use("/v1/ingestion-schedules", ingestionScheduleRoute);
 router.use("/v1/apk", apkRoute);
 router.use("/v1/admin/seed", adminSeedRoute);

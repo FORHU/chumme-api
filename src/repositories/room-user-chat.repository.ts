@@ -14,6 +14,14 @@ export default class RoomUserChatRepo {
         userId,
         chummeSubCategory: {
           deletedAt: null,
+          chummeCategory: {
+            deletedAt: null,
+            OR: [
+              { membershipRequired: false },
+              { ownerId: userId },
+              { accessGrants: { some: { userId } } },
+            ],
+          },
         },
       },
       include: {
@@ -227,6 +235,14 @@ export default class RoomUserChatRepo {
         chummeSubCategoryId,
         chummeSubCategory: {
           deletedAt: null,
+          chummeCategory: {
+            deletedAt: null,
+            OR: [
+              { membershipRequired: false },
+              { ownerId: userId },
+              { accessGrants: { some: { userId } } },
+            ],
+          },
         },
       },
     });

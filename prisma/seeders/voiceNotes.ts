@@ -50,7 +50,9 @@ function uuidV5(name: string, namespace: string = VOICE_NAMESPACE): string {
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
   return [
     hex.slice(0, 8),
     hex.slice(8, 12),
@@ -74,7 +76,7 @@ function resolveBinaries(): { ffmpeg: string | null; ffprobe: string | null } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require("ffmpeg-static");
-    ffmpeg = typeof mod === "string" ? mod : mod?.default ?? null;
+    ffmpeg = typeof mod === "string" ? mod : (mod?.default ?? null);
   } catch {
     ffmpeg = null;
   }
@@ -82,7 +84,7 @@ function resolveBinaries(): { ffmpeg: string | null; ffprobe: string | null } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require("ffprobe-static");
-    ffprobe = typeof mod === "string" ? mod : mod?.path ?? null;
+    ffprobe = typeof mod === "string" ? mod : (mod?.path ?? null);
   } catch {
     ffprobe = null;
   }
@@ -123,7 +125,19 @@ function extractWaveform(ffmpeg: string | null, file: string): number[] | null {
   try {
     const pcm = execFileSync(
       ffmpeg,
-      ["-v", "quiet", "-i", file, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+      [
+        "-v",
+        "quiet",
+        "-i",
+        file,
+        "-ac",
+        "1",
+        "-ar",
+        "8000",
+        "-f",
+        "s16le",
+        "-",
+      ],
       { maxBuffer: 256 * 1024 * 1024 },
     );
 
@@ -148,7 +162,9 @@ function extractWaveform(ffmpeg: string | null, file: string): number[] | null {
     const peak = Math.max(...buckets);
     if (peak <= 0) return null;
 
-    return buckets.map((v) => Math.round(Math.min(1, (v / peak) * 0.95 + 0.05) * 100) / 100);
+    return buckets.map(
+      (v) => Math.round(Math.min(1, (v / peak) * 0.95 + 0.05) * 100) / 100,
+    );
   } catch {
     return null;
   }
@@ -171,7 +187,9 @@ function syntheticWaveform(seed: string): number[] {
   // Taper the ends so it reads as an utterance rather than white noise.
   return Array.from({ length: WAVEFORM_BUCKETS }, (_, i) => {
     const envelope = Math.sin((Math.PI * (i + 0.5)) / WAVEFORM_BUCKETS);
-    return Math.round(Math.max(0.08, envelope * (0.45 + rand() * 0.55)) * 100) / 100;
+    return (
+      Math.round(Math.max(0.08, envelope * (0.45 + rand() * 0.55)) * 100) / 100
+    );
   });
 }
 
@@ -196,21 +214,23 @@ const MIME_BY_EXT: Record<string, string> = {
  */
 export async function prepareVoiceClips(
   prisma: PrismaClient,
+  assetsDir: string = ASSETS_DIR,
 ): Promise<VoiceClip[]> {
-  if (!fs.existsSync(ASSETS_DIR)) {
+  const shown = path.relative(path.join(__dirname, "..", ".."), assetsDir);
+  if (!fs.existsSync(assetsDir)) {
     console.log(
-      `🔇 No voice assets folder — skipping voice notes. Drop MP3s in prisma/seed-assets/voice/ to enable.`,
+      `🔇 No voice assets folder — skipping voice notes. Drop MP3s in ${shown}/ to enable.`,
     );
     return [];
   }
 
   const files = fs
-    .readdirSync(ASSETS_DIR)
+    .readdirSync(assetsDir)
     .filter((f) => AUDIO_EXTENSIONS.has(path.extname(f).toLowerCase()))
     .sort();
 
   if (files.length === 0) {
-    console.log(`🔇 prisma/seed-assets/voice/ is empty — skipping voice notes.`);
+    console.log(`🔇 ${shown}/ is empty — skipping voice notes.`);
     return [];
   }
 
@@ -415,6 +435,19 @@ export async function purgeSeededVoiceNotes(prisma: PrismaClient) {
     where: { voiceMessageId: { in: ids } },
     data: { voiceMessageId: null },
   });
+
+  // A match-room voice note has no text, so detaching would leave an empty
+  // message nobody can read. Those go; any that also carry text are detached.
+  const sportRemoved = await prisma.sportRoomMessage.deleteMany({
+    where: { voiceMessageId: { in: ids }, content: null },
+  });
+  await prisma.sportRoomMessage.updateMany({
+    where: { voiceMessageId: { in: ids } },
+    data: { voiceMessageId: null },
+  });
+  if (sportRemoved.count) {
+    console.log(`🗑️  Match-room voice notes removed: ${sportRemoved.count}`);
+  }
 
   const removed = await prisma.file.deleteMany({ where: { id: { in: ids } } });
 

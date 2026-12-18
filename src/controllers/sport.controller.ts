@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import Joi from "joi";
 import SportSvc from "../services/sport.service";
 import logger from "../utils/logger";
+import SportEngagementSvc from "../services/sport-engagement.service";
 
 const fixturesQuerySchema = Joi.object({
   // ISO instants, not calendar dates — see the note in sport.repository.ts on
@@ -10,7 +11,8 @@ const fixturesQuerySchema = Joi.object({
   to: Joi.date().iso().optional(),
   leagueId: Joi.string().uuid().optional(),
   teamId: Joi.string().uuid().optional(),
-  limit: Joi.number().integer().min(1).max(200).optional(),
+  limit: Joi.number().integer().min(1).max(1000).optional(),
+  followedOnly: Joi.boolean().optional(),
 });
 
 export default class SportCtrl {
@@ -40,8 +42,26 @@ export default class SportCtrl {
           message: "`from` must be earlier than `to`",
         });
       }
+      const now = new Date();
+      const from = value.from ?? new Date(now.getTime() - 7 * 86400_000);
+      const to = value.to ?? new Date(now.getTime() + 7 * 86400_000);
+      if (from > to)
+        return res.status(400).json({
+          success: false,
+          message: "`from` must be earlier than `to`",
+        });
+      if (to.getTime() - from.getTime() > 31 * 86400_000) {
+        return res.status(400).json({
+          success: false,
+          message: "Choose a sports window of at most 31 days",
+        });
+      }
 
-      const result = await SportSvc.getFixtures(value);
+      const { followedOnly, ...params } = value;
+      const teamIds = followedOnly
+        ? (await SportEngagementSvc.follows(req.user.id)).map((team) => team.id)
+        : undefined;
+      const result = await SportSvc.getFixtures({ ...params, teamIds });
       return res.status(200).json({ success: true, ...result });
     } catch (error: any) {
       logger.error("[SportCtrl] Error fetching fixtures:", error);

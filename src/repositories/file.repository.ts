@@ -55,7 +55,7 @@ export default class FileRepo {
       update: {
         filename: data.filename ?? null,
         fileUrl: data.fileUrl ?? null,
-        metaData: data.metaData ?? null,
+        metaData: data.metaData ?? existing?.metaData ?? null,
       },
     });
 

@@ -3,6 +3,8 @@ import ChummeSubCategorySvc from "../../services/chumme-subcategory.service";
 import CircleAccessSvc from "../../services/circle-access.service";
 import RoomUserChatSvc from "../../services/room-user-chat.service";
 import RoomMessageSvc from "../../services/room-message.service";
+import RoomMessageReactionSvc from "../../services/room-message-reaction.service";
+import RoomMediaPolicySvc from "../../services/room-media-policy.service";
 import CircleCacheSvc from "../../services/circle-cache.service";
 import { PresenceBatcher } from "../../utils/presence-batcher";
 import ChatWonderSvc from "../../services/chat-wonder.service";
@@ -74,9 +76,16 @@ export const registerRoomHandlers = (
 
       socket.join(room_id);
 
+      // Lets the client cap the recorder and hide video upload for members
+      const mediaLimits = await RoomMediaPolicySvc.getLimits(
+        room_id,
+        socket.user.id,
+      );
+
       socket.emit("join_room_success", {
         room_id,
         message: "Successfully joined room",
+        mediaLimits,
       });
 
       presenceBatcher.addJoin(room_id, socket.user.id);
@@ -100,9 +109,11 @@ export const registerRoomHandlers = (
         message,
         roomName,
         voiceMessageId,
+        videoMessageId,
         parentMessageId,
         duration,
         waveform,
+        attachment,
       } = data;
       if (!room_id || !message || message.trim() === "") {
         return socket.emit("not_allowed", {
@@ -116,19 +127,20 @@ export const registerRoomHandlers = (
         userId: socket.user.id,
         content: message,
         voiceMessageId,
+        videoMessageId,
         parentMessageId,
         duration,
         waveform,
+        attachment,
       });
 
       // 2. Map message for frontend
       const mappedMessage =
         await ChummeSubCategorySvc.mapMessageWithSignedUrl(newMessage);
 
-      // 3. If client sent duration/waveform, enrich the voiceNote
-      if (mappedMessage.voiceNote && (duration || waveform)) {
-        mappedMessage.voiceNote.duration =
-          duration || mappedMessage.voiceNote.duration;
+      // 3. If client sent a waveform, enrich the voiceNote. Duration stays the
+      // server-measured one.
+      if (mappedMessage.voiceNote && waveform) {
         mappedMessage.voiceNote.waveform =
           waveform || mappedMessage.voiceNote.waveform;
       }
@@ -195,6 +207,51 @@ export const registerRoomHandlers = (
       });
     }
   });
+
+  /**
+   * TOGGLE REACTION
+   *
+   * `{ room_id, messageId, emoji }`. Adds the caller's emoji to the message,
+   * or removes it if it's already there, then broadcasts the message's full
+   * reaction list to the room as `message_reaction_updated`. The sender gets
+   * the same broadcast and, if they asked for one, an ack.
+   */
+  socket.on(
+    "toggle_message_reaction",
+    async (data: any, ack?: (response: unknown) => void) => {
+      const reply = typeof ack === "function" ? ack : () => {};
+      const room_id = data?.room_id;
+      const messageId = data?.messageId;
+      try {
+        if (typeof room_id !== "string" || typeof messageId !== "string") {
+          return reply({ ok: false, message: "Missing required fields" });
+        }
+
+        const { added, reactions } = await RoomMessageReactionSvc.toggle({
+          roomId: room_id,
+          messageId,
+          userId: socket.user.id,
+          emoji: data?.emoji,
+        });
+
+        io.to(room_id).emit("message_reaction_updated", {
+          room_id,
+          messageId,
+          reactions,
+        });
+        reply({ ok: true, added, messageId, reactions });
+      } catch (err: any) {
+        if (!err?.statusCode || err.statusCode >= 500) {
+          logger.error("[Circles] Toggle reaction error:", err);
+        }
+        reply({
+          ok: false,
+          messageId,
+          message: err?.statusCode ? err.message : "Failed to react",
+        });
+      }
+    },
+  );
 
   /**
    * LEAVE ROOM (Presence only, keeps persistent membership)

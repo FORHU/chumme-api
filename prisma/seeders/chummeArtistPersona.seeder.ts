@@ -1,12 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 
-/**
- * Seeds ChummeArtistPersona data from JSON
- */
-export async function seedChummeArtistPersonas(prisma: PrismaClient) {
-  console.log("🌱 Seeding Chumme Artist Personas...");
-
-  const personaData = [
+/** Exported so scoped seeders (e.g. blackpinkBroome.seeder) reuse these rows. */
+export const PERSONA_DATA = [
     {
       id: "7e5a3c9b-2c4b-4b4f-9a66-9f2f1a5d7b1c",
       name: "Lisa",
@@ -153,7 +148,8 @@ export async function seedChummeArtistPersonas(prisma: PrismaClient) {
     // }
   ];
 
-  const fileSeedData = [
+/** The gif/mp3/mp4 File rows the personas above point at. */
+export const PERSONA_FILE_DATA = [
     {
       id: "35a940e2-a66c-42c3-93c9-4345577754ee",
       filename: "blackpink-lisa.gif",
@@ -215,6 +211,15 @@ export async function seedChummeArtistPersonas(prisma: PrismaClient) {
         "https://d1lq91nbxprxl1.cloudfront.net/uploads/1773208732885-0313f0312991789e.gif",
     },
   ];
+
+/**
+ * Seeds ChummeArtistPersona data from JSON
+ */
+export async function seedChummeArtistPersonas(prisma: PrismaClient) {
+  console.log("🌱 Seeding Chumme Artist Personas...");
+
+  const personaData = PERSONA_DATA;
+  const fileSeedData = PERSONA_FILE_DATA;
 
   console.log("📁 Seeding Files from metadata...");
   for (const file of fileSeedData) {

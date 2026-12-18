@@ -7,7 +7,13 @@ export default class ChummeCategoryAccessRepo {
   static async getCategoryVisibility(categoryId: string) {
     return prisma.chummeCategory.findFirst({
       where: { id: categoryId, deletedAt: null },
-      select: { id: true, visibility: true, ownerId: true, keyPassword: true },
+      select: {
+        id: true,
+        visibility: true,
+        ownerId: true,
+        keyPassword: true,
+        membershipRequired: true,
+      },
     });
   }
 
@@ -19,7 +25,12 @@ export default class ChummeCategoryAccessRepo {
       where: { id: chummeSubCategoryId, deletedAt: null },
       select: {
         chummeCategory: {
-          select: { id: true, visibility: true, ownerId: true },
+          select: {
+            id: true,
+            visibility: true,
+            ownerId: true,
+            membershipRequired: true,
+          },
         },
       },
     });

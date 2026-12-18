@@ -10,12 +10,13 @@ type CategoryVisibility = {
   id: string;
   visibility?: CircleVisibility | null;
   ownerId?: string | null;
+  membershipRequired?: boolean;
 };
 
 /**
  * Who may see and chat in a Circle (chumme category).
  *
- * PUBLIC   — everyone.
+ * PUBLIC   — everyone, unless membership rules require a grant.
  * PRIVATE  — listed for everyone, but only the owner and users who entered the
  *            code (a grant) may open its rooms.
  * PERSONAL — hidden from everyone except the owner and users the owner granted.
@@ -42,7 +43,11 @@ export default class CircleAccessSvc {
   }
 
   static async hasAccess(category: CategoryVisibility, userId?: string) {
-    if (!category.visibility || category.visibility === "PUBLIC") return true;
+    if (
+      (!category.visibility || category.visibility === "PUBLIC") &&
+      !category.membershipRequired
+    )
+      return true;
     if (!userId) return false;
     if (this.isOwner(category, userId)) return true;
     return ChummeCategoryAccessRepo.hasGrant(category.id, userId);
@@ -112,7 +117,9 @@ export default class CircleAccessSvc {
         throw new NotFoundError("Circle not found");
       }
       throw new ForbiddenError(
-        "This Circle is private. Enter its code to join.",
+        category.membershipRequired
+          ? "Complete community membership before entering its conversations."
+          : "This Circle is private. Enter its code to join.",
       );
     }
     return category;
@@ -156,6 +163,10 @@ export default class CircleAccessSvc {
     const category =
       await ChummeCategoryAccessRepo.getCategoryVisibility(categoryId);
     if (!category) throw new NotFoundError("Circle not found");
+    if (category.membershipRequired)
+      throw new ForbiddenError(
+        "Complete the Circle's join questions and membership request first",
+      );
 
     if (this.isOwner(category, userId)) return;
     if (await ChummeCategoryAccessRepo.hasGrant(categoryId, userId)) return;

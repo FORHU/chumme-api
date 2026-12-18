@@ -3,6 +3,7 @@ import SportRepo from "../repositories/sport.repository";
 import SportIngestionSvc from "./sport-ingestion.service";
 import SportRoomSvc from "./sport-room.service";
 import logger from "../utils/logger";
+import { toEspnDateRange } from "../utils/espn.util";
 
 /**
  * Paces ESPN polling per league.
@@ -34,6 +35,10 @@ const TICK_EXPRESSION = "*/30 * * * * *";
  * elsewhere for exactly this kind of cross-process state).
  */
 const lastPolledAt = new Map<string, number>();
+const lastHistoryAt = new Map<string, number>();
+const lastHistoryAttemptAt = new Map<string, number>();
+const HISTORY_REFRESH_MS = 6 * 60 * 60 * 1000;
+const HISTORY_RETRY_MS = 5 * 60 * 1000;
 
 let running = false;
 let task: ScheduledTask | null = null;
@@ -65,13 +70,39 @@ async function tick(): Promise<void> {
           : IDLE_INTERVAL_SECONDS;
 
         const last = lastPolledAt.get(league.id) ?? 0;
-        if (now - last < intervalSeconds * 1000) continue;
+        const historyAt = lastHistoryAt.get(league.id);
+        const historyDue =
+          historyAt === undefined || now - historyAt >= HISTORY_REFRESH_MS;
+        const historyAttemptAt = lastHistoryAttemptAt.get(league.id);
+        const backfill =
+          historyDue &&
+          (historyAttemptAt === undefined ||
+            now - historyAttemptAt >= HISTORY_RETRY_MS);
+        if (now - last < intervalSeconds * 1000 && !backfill) continue;
 
         lastPolledAt.set(league.id, now);
 
-        const result = await SportIngestionSvc.syncLeague(league);
+        // Recover a quiet league's last matchday even on a newly started worker.
+        // Later ticks use its current scoreboard for timely live updates.
+        const dates = backfill
+          ? toEspnDateRange(
+              new Date(now - 7 * 86400_000),
+              new Date(now + 14 * 86400_000),
+            )
+          : undefined;
+        if (backfill) lastHistoryAttemptAt.set(league.id, now);
+        const result = await SportIngestionSvc.syncLeague(league, dates);
+        if (backfill && !result.incomplete) lastHistoryAt.set(league.id, now);
+        if (backfill && result.incomplete)
+          logger.warn(
+            `[SportPolling] ${league.name}: history window incomplete; retaining stored results and retrying`,
+          );
 
         for (const change of result.changed) {
+          // Recovering last week's scores should not announce old goals or
+          // full-time transitions into match rooms as if they just happened.
+          if (backfill && now - change.gameDate.getTime() > 6 * 60 * 60 * 1000)
+            continue;
           logger.info(
             `[SportPolling] ${league.name} ${change.espnId}: ` +
               `${change.from} → ${change.to} (${change.score})`,
@@ -137,6 +168,7 @@ export default class SportPollingService {
     task = cron.schedule(TICK_EXPRESSION, () => {
       void tick();
     });
+    void tick();
 
     logger.info(
       `[SportPolling] Started — ${leagues.length} active league(s), ` +
@@ -148,10 +180,17 @@ export default class SportPollingService {
     task?.stop();
     task = null;
     lastPolledAt.clear();
+    lastHistoryAt.clear();
+    lastHistoryAttemptAt.clear();
     logger.info("[SportPolling] Stopped");
   }
 
   /** Manual trigger — for a seeder, an admin endpoint, or a first warm-up. */
+  static async pollNow() {
+    await tick();
+  }
+
+  /** Manual refresh includes seven days of results plus upcoming fixtures. */
   static async backfillNow(days = 14) {
     logger.info(`[SportPolling] Backfilling ${days} days of fixtures...`);
     const results = await SportIngestionSvc.backfillUpcoming(days);

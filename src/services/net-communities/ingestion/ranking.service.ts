@@ -1,6 +1,8 @@
 import { prisma } from "../../../utils/prisma";
 import RedisUtil from "../../../utils/redis.util";
 import logger from "../../../utils/logger";
+import CommunityMetricsSvc from "../../community-metrics.service";
+import { conversationRank } from "../../../utils/community-growth.util";
 
 const TRENDING_CACHE_KEY = "ranking:trending:top";
 const TRENDING_CACHE_TTL = 60 * 15; // 15 minutes
@@ -30,6 +32,8 @@ export default class RankingService {
         },
         select: {
           id: true,
+          videoId: true,
+          socialPlatform: true,
           views: true,
           likes: true,
           bookmarks: true,
@@ -72,6 +76,13 @@ export default class RankingService {
 
       // 3. Calculate scores in memory
       const updates: { id: string; score: number }[] = [];
+      const signals = await CommunityMetricsSvc.voiceSignals();
+      const voiceMap = new Map(
+        signals.map((signal) => [
+          `${signal.platform}:${signal.videoId}`,
+          signal,
+        ]),
+      );
 
       for (const item of items) {
         const snapshot = snapshotMap.get(item.id);
@@ -95,6 +106,12 @@ export default class RankingService {
           score = item.views * 0.1 + item.likes * 1 + item.bookmarks * 2;
         }
 
+        const voice = voiceMap.get(`${item.socialPlatform}:${item.videoId}`);
+        score = conversationRank(
+          score,
+          Number(voice?.contributors || 0),
+          Number(voice?.replies || 0),
+        );
         updates.push({ id: item.id, score });
       }
 

@@ -25,7 +25,10 @@ const ROOM_CHAT_NAMESPACE = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
  * because Prisma declares these columns with `@default(uuid())` and callers
  * downstream validate message ids with `Joi.string().uuid()`.
  */
-export function uuidV5(name: string, namespace: string = ROOM_CHAT_NAMESPACE): string {
+export function uuidV5(
+  name: string,
+  namespace: string = ROOM_CHAT_NAMESPACE,
+): string {
   const nsHex = namespace.replace(/-/g, "");
   const nameBytes = new TextEncoder().encode(name);
 
@@ -45,7 +48,9 @@ export function uuidV5(name: string, namespace: string = ROOM_CHAT_NAMESPACE): s
   bytes[6] = (bytes[6] & 0x0f) | 0x50; // version 5
   bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
 
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
   return [
     hex.slice(0, 8),
     hex.slice(8, 12),
@@ -89,7 +94,7 @@ export function seedFrom(str: string): number {
  * never receive mail, and the password set at creation is a throwaway random
  * value nobody holds, so none of them is loggable-into.
  */
-const PERSONAS = [
+export const PERSONAS = [
   { username: "mira_dlc", name: "Mira de la Cruz", nationality: "PH" },
   { username: "kenji.aoki", name: "Kenji Aoki", nationality: "JP" },
   { username: "tashaB", name: "Tasha Brooks", nationality: "US" },
@@ -132,7 +137,7 @@ const PERSONAS = [
   { username: "yuki.tnk", name: "Yuki Tanaka", nationality: "JP" },
 ] as const;
 
-type SeededPersona = { id: string; username: string };
+export type SeededPersona = { id: string; username: string };
 
 /**
  * Conversation bursts. Each inner array is one coherent exchange rather than a
@@ -469,13 +474,27 @@ const SCRIPTS: Record<string, string[][]> = {
  * the suffix is the difference between that and "what got you into Jazz?".
  */
 const ROOM_TYPE_WORDS = new Set([
-  "chat", "room", "lounge", "talk", "hangout", "circle", "collective", "club",
-  "sessions", "society", "guild", "crew", "nights",
+  "chat",
+  "room",
+  "lounge",
+  "talk",
+  "hangout",
+  "circle",
+  "collective",
+  "club",
+  "sessions",
+  "society",
+  "guild",
+  "crew",
+  "nights",
 ]);
 
 function topicOf(roomName: string): string {
   const words = roomName.trim().split(/\s+/);
-  if (words.length > 1 && ROOM_TYPE_WORDS.has(words[words.length - 1].toLowerCase())) {
+  if (
+    words.length > 1 &&
+    ROOM_TYPE_WORDS.has(words[words.length - 1].toLowerCase())
+  ) {
     return words.slice(0, -1).join(" ");
   }
   return roomName;
@@ -490,8 +509,14 @@ const THEME_KEYWORDS: [RegExp, keyof typeof SCRIPTS][] = [
     /music|pop|rock|hip.?hop|rap|drill|jazz|band|song|kpop|k-pop|opm|indie|edm|metal|karaoke|duet|vocal|lo-?fi|synthwave|acoustic|r&b|choir|producer|beat|artist|cover|ballad|folk|piano|guitar|drum|bass|remix|studio|mic|harmony|falsetto|serenade|anthem|chillhop|gospel|reggae|afrobeat|latin|ambient|soundtrack|sing|track|album|playlist|audio|sound/i,
     "music",
   ],
-  [/sport|football|soccer|basketball|nba|fifa|league|team|athlet|boxing|tennis|f1|racing/i, "sports"],
-  [/gam(e|ing)|esport|valorant|dota|league of legends|minecraft|roblox|console/i, "gaming"],
+  [
+    /sport|football|soccer|basketball|nba|fifa|league|team|athlet|boxing|tennis|f1|racing/i,
+    "sports",
+  ],
+  [
+    /gam(e|ing)|esport|valorant|dota|league of legends|minecraft|roblox|console/i,
+    "gaming",
+  ],
   [/food|cook|recipe|eat|kitchen|cuisine|coffee|baking|restaurant/i, "food"],
   [/film|movie|cinema|anime|series|drama|show/i, "film"],
   // `ai` is word-bounded — unanchored it matches inside "certain", "email" and
@@ -589,7 +614,9 @@ async function ensureAvatar(
   });
 }
 
-async function ensurePersonas(prisma: PrismaClient): Promise<SeededPersona[]> {
+export async function ensurePersonas(
+  prisma: PrismaClient,
+): Promise<SeededPersona[]> {
   const seeded: SeededPersona[] = [];
 
   for (const persona of PERSONAS) {
@@ -612,7 +639,13 @@ async function ensurePersonas(prisma: PrismaClient): Promise<SeededPersona[]> {
     // Unusable credentials — random secret, never printed, never stored.
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = crypto
-      .pbkdf2Sync(crypto.randomBytes(32).toString("hex"), salt, 1000, 64, "sha512")
+      .pbkdf2Sync(
+        crypto.randomBytes(32).toString("hex"),
+        salt,
+        1000,
+        64,
+        "sha512",
+      )
       .toString("hex");
 
     const created = await prisma.user.create({
@@ -885,7 +918,8 @@ export async function seedRoomChats(
           const used = new Set<string>();
           for (let k = 0; k < reactorCount; k++) {
             const userId = cast[Math.floor(rand() * cast.length)].id;
-            const emoji = REACTION_EMOJIS[Math.floor(rand() * REACTION_EMOJIS.length)];
+            const emoji =
+              REACTION_EMOJIS[Math.floor(rand() * REACTION_EMOJIS.length)];
             // The table is unique on (messageId, userId, emoji); a duplicate
             // within one payload would be dropped silently, so skip it here to
             // keep the intended reactor count honest.
@@ -912,9 +946,9 @@ export async function seedRoomChats(
     const withinTotal = drafts
       .filter((d) => !d.burstStart)
       .reduce((sum, d) => sum + d.gap, 0);
-    const elasticWeight = drafts
-      .filter((d) => d.burstStart)
-      .reduce((sum, d) => sum + d.gap, 0) || 1;
+    const elasticWeight =
+      drafts.filter((d) => d.burstStart).reduce((sum, d) => sum + d.gap, 0) ||
+      1;
     // Never let a fitted gap go negative if a room happens to be all one burst.
     const elasticTotal = Math.max(windowEnd - windowStart - withinTotal, 0);
 
@@ -1043,7 +1077,11 @@ export async function seedRoomChats(
 
   await reconcileVoiceNotes(prisma, topLevel);
 
-  await recalculatePopulationCounts(prisma, rooms.map((r) => r.id), touchedCategoryIds);
+  await recalculatePopulationCounts(
+    prisma,
+    rooms.map((r) => r.id),
+    touchedCategoryIds,
+  );
 
   console.log(
     `🎉 Seeded chat history across ${rooms.length} rooms (~${messagesPerRoom} messages each).`,
@@ -1065,7 +1103,8 @@ const UPDATE_CHUNK = 1000;
 
 function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  for (let i = 0; i < items.length; i += size)
+    out.push(items.slice(i, i + size));
   return out;
 }
 
@@ -1114,7 +1153,10 @@ async function reconcileVoiceNotes(
   // messages their text back rather than leaving a player with no audio.
   const contentById = new Map(withoutVoice.map((d) => [d.id, d.content]));
   let reverted = 0;
-  for (const batch of chunk(withoutVoice.map((d) => d.id), UPDATE_CHUNK)) {
+  for (const batch of chunk(
+    withoutVoice.map((d) => d.id),
+    UPDATE_CHUNK,
+  )) {
     const stale = await prisma.roomMessage.findMany({
       where: { id: { in: batch }, voiceMessageId: { not: null } },
       select: { id: true },
@@ -1184,7 +1226,9 @@ export async function purgeSeededChat(prisma: PrismaClient) {
   // Reactions on seeded messages go regardless of who left them — a real user
   // reacting to a seeded message would otherwise block the delete.
   const reactions = await prisma.roomMessageReaction.deleteMany({
-    where: { OR: [{ messageId: { in: messageIds } }, { userId: { in: userIds } }] },
+    where: {
+      OR: [{ messageId: { in: messageIds } }, { userId: { in: userIds } }],
+    },
   });
 
   const replies = await prisma.roomMessage.deleteMany({
@@ -1206,7 +1250,9 @@ export async function purgeSeededChat(prisma: PrismaClient) {
     where: { id: { in: avatarIds } },
   });
 
-  const users = await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  const users = await prisma.user.deleteMany({
+    where: { id: { in: userIds } },
+  });
 
   console.log(
     `✅ Chat purged: ${messages.count + replies.count} messages, ${reactions.count} reactions, ${members.count} memberships, ${avatars.count} avatars, ${users.count} personas.`,
@@ -1280,7 +1326,8 @@ async function recalculatePopulationCounts(
   for (const sub of allSubs) {
     totalByCategory.set(
       sub.chummeCategoryId,
-      (totalByCategory.get(sub.chummeCategoryId) ?? 0) + (countBySub.get(sub.id) ?? 0),
+      (totalByCategory.get(sub.chummeCategoryId) ?? 0) +
+        (countBySub.get(sub.id) ?? 0),
     );
   }
 

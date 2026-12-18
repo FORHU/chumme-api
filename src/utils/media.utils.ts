@@ -10,9 +10,22 @@ import { PassThrough } from "stream";
 
 import S3Util from "./s3.util";
 
-// Set the ffmpeg and ffprobe paths globally
-if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath);
-if (ffprobePath.path) ffmpeg.setFfprobePath(ffprobePath.path);
+// Set the ffmpeg and ffprobe paths globally.
+//
+// FFMPEG_PATH / FFPROBE_PATH win when set: the Docker image points them at
+// Alpine's own build. ffmpeg-static's Linux binary links glibc statically,
+// and a static glibc can't resolve hostnames on Alpine (musl), so it can't
+// open any https URL — every trim and poster read from a signed S3 link failed
+// with "Error opening input file … Input/output error".
+//
+// Otherwise the static packages, for local development. They compute a path
+// even for platforms they ship no binary for (ffprobe-static has none for
+// linux/arm64), so only use one that exists — otherwise fluent-ffmpeg falls
+// back to the system binary on PATH.
+const ffmpegBin = process.env.FFMPEG_PATH || ffmpegPath;
+const ffprobeBin = process.env.FFPROBE_PATH || ffprobePath.path;
+if (ffmpegBin && fs.existsSync(ffmpegBin)) ffmpeg.setFfmpegPath(ffmpegBin);
+if (ffprobeBin && fs.existsSync(ffprobeBin)) ffmpeg.setFfprobePath(ffprobeBin);
 
 export { ffmpeg };
 
@@ -240,6 +253,223 @@ export const generateThumbnail = async (
       .on("error", (err) => reject(err));
   });
 };
+
+/** Frames `cropdetect` looks at. Its box only grows, so a dark frame or two
+ * among them can't make it cut into the picture. */
+const CROPDETECT_FRAMES = 12;
+
+/**
+ * One JPEG frame from a video, `atSeconds` in, with any black bars baked into
+ * the file cut off, then scaled so its longer side is at most `maxSide`. Phone
+ * videos are auto-rotated, so the frame is the right way up, and its size is
+ * the shape of the picture the viewer actually sees. `cropped` says whether
+ * bars were removed.
+ *
+ * Killed after `timeoutMs` so a slow source can't hold the caller.
+ */
+export const extractVideoFrame = async (
+  input: string,
+  atSeconds: number,
+  {
+    maxSide = 960,
+    timeoutMs = 12000,
+  }: { maxSide?: number; timeoutMs?: number } = {},
+): Promise<{
+  buffer: Buffer;
+  width: number;
+  height: number;
+  cropped: boolean;
+}> => {
+  const cleanUrl = ensureCleanUrl(input);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frame-"));
+
+  try {
+    // One read of the source, at full size so the crop is exact and the
+    // poster stays sharp: a short run of frames for cropdetect, written out
+    // so the first one can become the poster.
+    const stderr: string[] = [];
+    await runFfmpeg(
+      ffmpeg(cleanUrl)
+        .seekInput(Math.max(0, atSeconds))
+        .frames(CROPDETECT_FRAMES)
+        .videoFilters("cropdetect=limit=24:round=2:skip=0:reset=0")
+        .outputOptions(["-q:v 3"])
+        .output(path.join(dir, "f%02d.jpg"))
+        .on("stderr", (line: string) => stderr.push(line)),
+      timeoutMs,
+    );
+
+    const first = path.join(dir, "f01.jpg");
+    const full = jpegSize(fs.readFileSync(first));
+    if (!full) throw new Error("ffmpeg wrote no readable JPEG");
+    const crop = chooseBarCrop(full, lastCropdetect(stderr));
+
+    const posterPath = path.join(dir, "poster.jpg");
+    await runFfmpeg(
+      ffmpeg(first)
+        .videoFilters([
+          ...(crop ? [`crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}`] : []),
+          // Shrink only, keeping the shape, then even sides for the encoder.
+          `scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':force_original_aspect_ratio=decrease`,
+          "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        ])
+        .outputOptions(["-q:v 4"])
+        .output(posterPath),
+      timeoutMs,
+    );
+    const buffer = fs.readFileSync(posterPath);
+    const size = jpegSize(buffer);
+    if (!size) throw new Error("ffmpeg wrote no readable JPEG");
+    return { buffer, ...size, cropped: crop != null };
+  } finally {
+    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+};
+
+/**
+ * Writes the first `seconds` of a video (its first video and audio stream) to
+ * `outPath`, whose extension picks the container.
+ *
+ * By default the streams are copied, not re-encoded: fast and cheap on the
+ * small box, and lossless. A copy can only start on a keyframe, but this one
+ * starts at 0, which always is one. Pass `reencode` (H.264/AAC, so `outPath`
+ * should end .mp4) for a file whose streams the container won't take as they
+ * are. Killed after `timeoutMs`.
+ */
+export const trimVideoStart = async (
+  input: string,
+  seconds: number,
+  outPath: string,
+  {
+    reencode = false,
+    timeoutMs = 120000,
+  }: { reencode?: boolean; timeoutMs?: number } = {},
+): Promise<void> => {
+  const isWebm = path.extname(outPath).toLowerCase() === ".webm";
+  await runFfmpeg(
+    ffmpeg(ensureCleanUrl(input))
+      .outputOptions([
+        "-map 0:v:0",
+        // Optional: a clip may have no sound.
+        "-map 0:a:0?",
+        `-t ${seconds}`,
+        ...(reencode
+          ? [
+              "-c:v libx264",
+              "-preset veryfast",
+              "-crf 23",
+              "-pix_fmt yuv420p",
+              "-c:a aac",
+              "-b:a 128k",
+            ]
+          : ["-c copy", "-avoid_negative_ts make_zero"]),
+        // The index up front, so playback can start before the whole file loads.
+        ...(isWebm ? [] : ["-movflags +faststart"]),
+      ])
+      .output(outPath),
+    timeoutMs,
+  );
+};
+
+function runFfmpeg(
+  command: ffmpeg.FfmpegCommand,
+  timeoutMs: number,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      command.kill("SIGKILL");
+      reject(new Error(`ffmpeg timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    command
+      .on("end", () => {
+        clearTimeout(timer);
+        resolve();
+      })
+      .on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      })
+      .run();
+  });
+}
+
+export interface CropBox {
+  w: number;
+  h: number;
+  x: number;
+  y: number;
+}
+
+/** The final `crop=w:h:x:y` that ffmpeg's cropdetect logged, if any. */
+export function lastCropdetect(lines: string[]): CropBox | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /crop=(\d+):(\d+):(\d+):(\d+)/.exec(lines[i]);
+    if (m) {
+      const [w, h, x, y] = m.slice(1).map(Number);
+      return { w, h, x, y };
+    }
+  }
+  return null;
+}
+
+/**
+ * Decides whether cropdetect found black bars worth removing, and returns
+ * the box to keep. Each axis is judged on its own, and only bars that are
+ * sizeable (over 8% of the frame) and centred count: a dark scene or a dark
+ * edge in the picture would otherwise get cut. What is kept must still be
+ * at least a quarter of the frame on that axis.
+ */
+export function chooseBarCrop(
+  frame: { width: number; height: number },
+  detected: CropBox | null,
+): CropBox | null {
+  if (!detected) return null;
+
+  const axis = (full: number, kept: number, offset: number) => {
+    if (kept <= 0 || kept >= full * 0.92 || kept < full * 0.25) return null;
+    const centredOffset = (full - kept) / 2;
+    if (Math.abs(offset - centredOffset) > full * 0.04) return null;
+    return { kept, offset };
+  };
+
+  const x = axis(frame.width, detected.w, detected.x);
+  const y = axis(frame.height, detected.h, detected.y);
+  if (!x && !y) return null;
+
+  return {
+    w: x?.kept ?? frame.width,
+    h: y?.kept ?? frame.height,
+    x: x?.offset ?? 0,
+    y: y?.offset ?? 0,
+  };
+}
+
+/** Pixel size from a JPEG's start-of-frame marker, or null if there is none. */
+export function jpegSize(
+  buf: Buffer,
+): { width: number; height: number } | null {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) return null;
+    const marker = buf[i + 1];
+    // SOF0–SOF15, except DHT (C4), JPG (C8) and DAC (CC).
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
+      return {
+        height: buf.readUInt16BE(i + 5),
+        width: buf.readUInt16BE(i + 7),
+      };
+    }
+    i += 2 + buf.readUInt16BE(i + 2);
+  }
+  return null;
+}
 
 /** Optimizes video for web streaming */
 export const optimizeVideoToStream = async (

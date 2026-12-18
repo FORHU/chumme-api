@@ -1,9 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 
-export async function seedAlbums(prisma: PrismaClient) {
-  console.log("🌱 Seeding Music Albums...");
-
-  const albumsData = [
+/** Exported so scoped seeders (e.g. blackpinkBroome.seeder) reuse these rows. */
+export const ALBUMS_DATA = [
     {
       id: "6b73e8f6-8fdc-4c79-a5e7-8a1527fda24a",
       album: "All Artist Record",
@@ -47,6 +45,11 @@ export async function seedAlbums(prisma: PrismaClient) {
       musicArtistId: "f8818235-b033-4882-a22d-3c6e677c0fa1",
     },
   ];
+
+export async function seedAlbums(prisma: PrismaClient) {
+  console.log("🌱 Seeding Music Albums...");
+
+  const albumsData = ALBUMS_DATA;
 
   for (const album of albumsData) {
     await prisma.musicAlbum.upsert({

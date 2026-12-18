@@ -1,4 +1,5 @@
 import { prisma } from "../utils/prisma";
+import type { MessageAttachment } from "../utils/room-message-attachment.util";
 
 export default class RoomMessageRepo {
   /**
@@ -9,8 +10,10 @@ export default class RoomMessageRepo {
     authorId: string;
     content?: any;
     voiceMessageId?: string;
+    videoMessageId?: string;
     parentMessageId?: string;
     isSystem?: boolean;
+    attachment?: MessageAttachment;
   }) {
     return prisma.roomMessage.create({
       data: {
@@ -18,6 +21,8 @@ export default class RoomMessageRepo {
         authorId: data.authorId,
         content: data.content || null,
         voiceMessageId: data.voiceMessageId || null,
+        videoMessageId: data.videoMessageId || null,
+        ...(data.attachment ? { attachment: data.attachment } : {}),
         parentMessageId: data.parentMessageId || null,
         isSystem: data.isSystem ?? false,
       },
@@ -35,6 +40,13 @@ export default class RoomMessageRepo {
           },
         },
         voiceMessage: {
+          select: {
+            id: true,
+            fileUrl: true,
+            metaData: true,
+          },
+        },
+        videoMessage: {
           select: {
             id: true,
             fileUrl: true,
@@ -99,6 +111,13 @@ export default class RoomMessageRepo {
             metaData: true,
           },
         },
+        videoMessage: {
+          select: {
+            id: true,
+            fileUrl: true,
+            metaData: true,
+          },
+        },
         reactions: {
           include: {
             user: {
@@ -138,8 +157,12 @@ export default class RoomMessageRepo {
    * Remove message
    */
   static async removeMessage(id: string) {
-    return prisma.roomMessage.delete({
-      where: { id },
-    });
+    // The reaction FK is ON DELETE RESTRICT, so a reacted-to message can only
+    // go once its reactions have.
+    const [, deleted] = await prisma.$transaction([
+      prisma.roomMessageReaction.deleteMany({ where: { messageId: id } }),
+      prisma.roomMessage.delete({ where: { id } }),
+    ]);
+    return deleted;
   }
 }

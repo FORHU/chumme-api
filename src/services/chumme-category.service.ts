@@ -5,6 +5,7 @@ import CircleAccessSvc from "./circle-access.service";
 import { ForbiddenError, NotFoundError } from "../utils/error.util";
 import { getLiveArtists } from "../repositories/chumme-artist.repository";
 import { mapLiveStatus } from "../utils/community-mapping.util";
+import type { CategoryBrowseOptions } from "../utils/category-browse.util";
 
 export default class ChummeCategorySvc {
   /**
@@ -89,7 +90,10 @@ export default class ChummeCategorySvc {
    * Get all chumme categories visible to the user
    */
   static async getAllCategories(
-    params: { publicOnly?: boolean; userId?: string } = {},
+    params: CategoryBrowseOptions & {
+      publicOnly?: boolean;
+      userId?: string;
+    } = {},
   ) {
     const categories = await CircleAccessSvc.toViewerList(
       await ChummeCategoryRepo.getAllCategories(params),
@@ -100,6 +104,8 @@ export default class ChummeCategorySvc {
       const mapped = mapLiveStatus(cat, liveArtists);
       return {
         ...mapped,
+        description:
+          mapped.note?.replace(/^\[seeded:geography:v1\]\s*/, "") ?? null,
         membersCount: mapped.populationCount || 0,
         chummeSubCategories: mapped.chummeSubCategories?.map((sub: any) => ({
           ...sub,

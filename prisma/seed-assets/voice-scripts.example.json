@@ -1,0 +1,18 @@
+[
+  {
+    "id": "sports-english-crowd",
+    "text": "What a finish! Which moment stood out to you?",
+    "voiceName": "kore",
+    "languageCode": "en-US",
+    "ambiencePath": "voice/Loud,_diverse_crowd__#4-1787540592449.mp3",
+    "ambienceLevel": 0.12
+  },
+  {
+    "id": "sports-filipino-crowd",
+    "text": "Ang ganda ng laro! Anong paborito mong moment?",
+    "voiceName": "fil-ph-assistant-1",
+    "languageCode": "fil-PH",
+    "ambiencePath": "voice/Loud,_diverse_crowd__#4-1787540592449.mp3",
+    "ambienceLevel": 0.12
+  }
+]

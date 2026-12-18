@@ -15,3 +15,6 @@ prisma/seed-assets/voice/Loud,_diverse_crowd__#4-1787540592449.mp3
 # Local debug dumps
 *_harvest.json
 harvested_test_data.json
+
+# Downloaded geographic input and resumable seed progress (regenerate via scripts)
+/prisma/seed-assets/geography/
