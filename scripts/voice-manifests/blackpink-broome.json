@@ -1,0 +1,50 @@
+[
+  {
+    "id": "lounge-hello-from-cable-beach",
+    "text": "Hey Blinks! Hello from Cable Beach, Pink Venom on full blast!",
+    "voiceName": "en-au-advisor-1",
+    "languageCode": "en-AU"
+  },
+  {
+    "id": "lounge-watch-party",
+    "text": "Should we do a watch party for the concert film? I'll bring snacks.",
+    "voiceName": "aoede",
+    "languageCode": "en-US"
+  },
+  {
+    "id": "lounge-lightstick",
+    "text": "My lightstick finally made it up to Broome. The pink is unreal!",
+    "voiceName": "en-au-concierge-3",
+    "languageCode": "en-AU"
+  },
+  {
+    "id": "blackpink-lisa-dance-break",
+    "text": "Lisa's dance break never gets old. I've watched it fifty times.",
+    "voiceName": "despina",
+    "languageCode": "en-US"
+  },
+  {
+    "id": "blackpink-jennie-solo",
+    "text": "Jennie's solo has been on repeat on my drive to work.",
+    "voiceName": "en-au-assistant-2",
+    "languageCode": "en-AU"
+  },
+  {
+    "id": "blackpink-rose-acoustic",
+    "text": "Rosé with just a guitar gives me chills every single time.",
+    "voiceName": "callirrhoe",
+    "languageCode": "en-US"
+  },
+  {
+    "id": "blackpink-jisoo-variety",
+    "text": "Jisoo on variety shows is so funny. I was crying laughing!",
+    "voiceName": "en-au-advisor-6",
+    "languageCode": "en-AU"
+  },
+  {
+    "id": "lounge-goodnight",
+    "text": "Night everyone! Blackpink in your area, see you tomorrow!",
+    "voiceName": "achird",
+    "languageCode": "en-US"
+  }
+]

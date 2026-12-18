@@ -2,7 +2,16 @@ import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { seedRoomChats } from "../../prisma/seeders/roomChat.seeder";
 import { seedRoomLinks } from "../../prisma/seeders/roomLinks.seeder";
-import { prepareVoiceClipsFromBuffers } from "../../prisma/seeders/voiceNotes";
+import {
+  findSeededVoiceClips,
+  prepareVoiceClips,
+  prepareVoiceClipsFromBuffers,
+  type VoiceClip,
+} from "../../prisma/seeders/voiceNotes";
+import {
+  BLACKPINK_VOICE_DIR,
+  seedBlackpinkBroome,
+} from "../../prisma/seeders/blackpinkBroome.seeder";
 
 /**
  * Runs the chat/voice/link seeders against a single community room from inside
@@ -166,6 +175,153 @@ export default class AdminSeedCtrl {
     } catch (error: any) {
       return res
         .status(500)
+        .json({ message: error.message || "Internal server error" });
+    }
+  }
+
+  /**
+   * GET /v1/admin/seed/voices
+   * Voice clips earlier seed runs already uploaded — reusable via
+   * `voiceSource=existing`. Real users' voice messages are never listed.
+   */
+  static async listSeededVoices(_req: Request, res: Response) {
+    try {
+      const clips = await findSeededVoiceClips(prisma);
+      return res.json({
+        message: `${clips.length} seeded voice clip(s)`,
+        data: clips.map((c) => ({
+          fileId: c.fileId,
+          filename: c.label,
+          duration: c.duration,
+          aiGenerated: c.synthetic,
+          transcript: c.transcript ?? null,
+          fileUrl: c.fileUrl,
+        })),
+      });
+    } catch (error: any) {
+      return res
+        .status(500)
+        .json({ message: error.message || "Internal server error" });
+    }
+  }
+
+  /**
+   * POST /v1/admin/seed/blackpink-broome   (multipart/form-data or JSON)
+   *
+   *   withChat      "true" → the scripted fan chat (blackpinkChat.data.ts)
+   *   withLinks     "true" → curated BLACKPINK clips in the lounge
+   *   adopt         "true" → take over an existing "BLACKPINK Broome" not made by the seeder
+   *   voiceSource   bundled  (default) clips shipped in prisma/seed-assets/voice/blackpink/
+   *                 upload   the files sent in `voices` (+ their `.json` AI sidecars)
+   *                 existing clips earlier seed runs uploaded; narrow with `voiceFileIds`
+   *                 none     no voice notes
+   *   voiceFileIds  comma-separated File ids, for voiceSource=existing
+   *   humanRecorded "true" → allow uploaded audio without an AI sidecar (real recordings)
+   *
+   * Idempotent: every row has a derived id, so repeating the call adds only
+   * what is new (e.g. clips not posted before).
+   */
+  static async seedBlackpinkBroome(req: Request, res: Response) {
+    try {
+      const flag = (name: string) => String(req.body?.[name]) === "true";
+      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+      const voiceSource = String(
+        req.body?.voiceSource || (files.length ? "upload" : "bundled"),
+      );
+
+      let voiceClips: VoiceClip[] = [];
+      if (voiceSource === "upload") {
+        const audio = files.filter((f) => !f.originalname.endsWith(".json"));
+        const sidecars = new Map(
+          files
+            .filter((f) => f.originalname.endsWith(".json"))
+            .map((f) => [f.originalname, f.buffer]),
+        );
+        if (audio.length === 0) {
+          return res.status(400).json({
+            message:
+              "voiceSource=upload needs at least one audio file in 'voices'",
+          });
+        }
+        // Generated speech must reach the app labeled. A missing sidecar is
+        // only acceptable for genuine recordings, and only when said so.
+        const unlabeled = audio.filter(
+          (f) => !sidecars.has(`${f.originalname}.json`),
+        );
+        if (unlabeled.length && !flag("humanRecorded")) {
+          return res.status(400).json({
+            message:
+              "Each audio file needs its '<name>.json' AI-disclosure sidecar (from npm run voice:generate:seeds). " +
+              "For real human recordings, send humanRecorded=true.",
+            data: { missingSidecar: unlabeled.map((f) => f.originalname) },
+          });
+        }
+        voiceClips = await prepareVoiceClipsFromBuffers(
+          prisma,
+          audio.map((f) => ({
+            name: f.originalname,
+            buffer: f.buffer,
+            mimetype: f.mimetype,
+            sidecar: sidecars.get(`${f.originalname}.json`),
+          })),
+        );
+        if (voiceClips.length === 0) {
+          return res.status(422).json({
+            message:
+              "None of the uploaded voice files could be processed (check the type and S3 config).",
+          });
+        }
+      } else if (voiceSource === "bundled") {
+        voiceClips = await prepareVoiceClips(prisma, BLACKPINK_VOICE_DIR);
+      } else if (voiceSource === "existing") {
+        const wanted = String(req.body?.voiceFileIds ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const all = await findSeededVoiceClips(prisma);
+        voiceClips = wanted.length
+          ? all.filter((c) => wanted.includes(c.fileId))
+          : all;
+        if (wanted.length && voiceClips.length !== wanted.length) {
+          return res.status(400).json({
+            message:
+              "Some voiceFileIds are not seeded voice clips (see GET /v1/admin/seed/voices)",
+          });
+        }
+      } else if (voiceSource !== "none") {
+        return res.status(400).json({
+          message:
+            "voiceSource must be one of: bundled, upload, existing, none",
+        });
+      }
+
+      const result = await seedBlackpinkBroome(prisma, {
+        withChat: flag("withChat"),
+        withLinks: flag("withLinks"),
+        adopt: flag("adopt"),
+        voiceClips,
+      });
+
+      return res.json({
+        message: `Seeded "BLACKPINK Broome"`,
+        data: {
+          ...result,
+          voiceSource,
+          voiceClips: voiceClips.map((c) => ({
+            fileId: c.fileId,
+            filename: c.label,
+            aiGenerated: Boolean(c.synthetic),
+          })),
+        },
+      });
+    } catch (error: any) {
+      // The seeder refuses (rather than guesses) when e.g. a same-named
+      // community exists that it did not create — surface that as a 409.
+      const conflict = /already exists and was not made by this seeder/.test(
+        error?.message ?? "",
+      );
+      return res
+        .status(conflict ? 409 : 500)
         .json({ message: error.message || "Internal server error" });
     }
   }

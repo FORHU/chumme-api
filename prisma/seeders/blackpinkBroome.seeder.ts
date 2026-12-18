@@ -1,6 +1,8 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import fs from "fs";
 import path from "path";
+import { seedAssetPath } from "./assetPath";
+import type { VoiceClip } from "./voiceNotes";
 import { ARTISTS_DATA } from "./chummeArtists.seeder";
 import { ALBUMS_DATA } from "./musicAlbums.seeder";
 import { PERSONA_DATA, PERSONA_FILE_DATA } from "./chummeArtistPersona.seeder";
@@ -13,6 +15,7 @@ import {
   ensurePersonas,
   PERSONA_EMAIL_DOMAIN,
   PERSONAS,
+  seedFrom,
   uuidV5,
 } from "./roomChat.seeder";
 import { BLACKPINK_CHAT } from "./blackpinkChat.data";
@@ -375,12 +378,27 @@ export type BlackpinkBroomeOptions = {
    * `@chumme.local` personas (who become MEMBERs of the rooms they use).
    */
   withChat?: boolean;
+  /**
+   * Voice notes to post as new messages, one per clip. A clip goes to the room
+   * whose key its label starts with (`blackpink-lisa-…` → the Lisa room);
+   * anything else lands in the lounge. See `seedBlackpinkVoices`.
+   */
+  voiceClips?: VoiceClip[];
 };
+
+export type BlackpinkBroomeResult = {
+  communityId: string;
+  rooms: { id: string; name: string }[];
+  voiceNotes: { added: number; total: number; byRoom: Record<string, number> };
+};
+
+/** Clips generated for this community by `npm run voice:generate:seeds`. */
+export const BLACKPINK_VOICE_DIR = seedAssetPath("voice", "blackpink");
 
 export async function seedBlackpinkBroome(
   prisma: PrismaClient,
   options: BlackpinkBroomeOptions = {},
-) {
+): Promise<BlackpinkBroomeResult> {
   console.log(
     `🖤💗 Seeding "${BLACKPINK_COMMUNITY_NAME}" at ${BROOME.city}, ${BROOME.region}...`,
   );
@@ -619,7 +637,12 @@ export async function seedBlackpinkBroome(
     await seedBlackpinkChat(prisma, chat);
   }
 
-  if (options.withLinks || chat) {
+  // 6. Optional: voice notes, as new messages from the personas.
+  const voiceNotes = options.voiceClips?.length
+    ? await seedBlackpinkVoices(prisma, plan, options.voiceClips)
+    : { added: 0, total: 0, byRoom: {} };
+
+  if (options.withLinks || chat || voiceNotes.total > 0) {
     await raisePopulationCounts(
       prisma,
       plan.rooms.map((r) => r.id),
@@ -630,6 +653,115 @@ export async function seedBlackpinkBroome(
   console.log(
     `🎉 "${BLACKPINK_COMMUNITY_NAME}" pinned at [${BROOME.lng}, ${BROOME.lat}] with ${plan.rooms.length} rooms.`,
   );
+
+  return {
+    communityId: categoryId,
+    rooms: plan.rooms.map((r) => ({ id: r.id, name: r.name })),
+    voiceNotes,
+  };
+}
+
+function voiceMessageId(roomKey: string, fileId: string) {
+  return uuidV5(`blackpink-broome:voice:${roomKey}:${fileId}`, NAMESPACE);
+}
+
+/**
+ * Post each clip once as a voice note. Ids are UUIDv5s of (room, file), so a
+ * re-run is a no-op and a new clip adds exactly one new message.
+ *
+ * The author is a `@chumme.local` persona — never a real user — preferring one
+ * already a member of that room (e.g. from `withChat`). Otherwise a persona is
+ * picked deterministically and joined as a MEMBER.
+ */
+async function seedBlackpinkVoices(
+  prisma: PrismaClient,
+  plan: BlackpinkPlan,
+  clips: VoiceClip[],
+) {
+  const lounge = plan.rooms[0];
+  // Longest key first, so "blackpink-lisa" wins over any shorter prefix.
+  const byKeyLength = [...plan.rooms].sort((a, b) => b.key.length - a.key.length);
+  const roomFor = (label: string) =>
+    byKeyLength.find((r) => label.toLowerCase().startsWith(`${r.key}-`)) ??
+    lounge;
+
+  const personas = await ensurePersonas(prisma);
+  const personaAccounts = (
+    await prisma.user.findMany({
+      where: {
+        id: { in: personas.map((p) => p.id) },
+        email: { endsWith: PERSONA_EMAIL_DOMAIN },
+      },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    })
+  ).map((u) => u.id);
+  if (personaAccounts.length === 0) {
+    throw new Error(`No ${PERSONA_EMAIL_DOMAIN} persona accounts to post voice notes as.`);
+  }
+
+  const grouped = new Map<string, { room: (typeof plan.rooms)[number]; clips: VoiceClip[] }>();
+  for (const clip of [...clips].sort((a, b) => a.label.localeCompare(b.label))) {
+    const room = roomFor(clip.label);
+    const entry = grouped.get(room.key) ?? { room, clips: [] };
+    entry.clips.push(clip);
+    grouped.set(room.key, entry);
+  }
+
+  const now = Date.now();
+  const messages: Prisma.RoomMessageCreateManyInput[] = [];
+  const memberships: Prisma.RoomUserChatCreateManyInput[] = [];
+  const byRoom: Record<string, number> = {};
+
+  for (const { room, clips: roomClips } of grouped.values()) {
+    const existingMembers = (
+      await prisma.roomUserChat.findMany({
+        where: { chummeSubCategoryId: room.id, userId: { in: personaAccounts } },
+        select: { userId: true },
+        orderBy: { userId: "asc" },
+      })
+    ).map((m) => m.userId);
+    const pool = existingMembers.length ? existingMembers : personaAccounts;
+
+    roomClips.forEach((clip, i) => {
+      const authorId = pool[seedFrom(`${room.key}:${clip.fileId}`) % pool.length];
+      if (!existingMembers.includes(authorId)) {
+        memberships.push({
+          id: uuidV5(`blackpink-broome:member:${room.key}:voice:${authorId}`, NAMESPACE),
+          userId: authorId,
+          chummeSubCategoryId: room.id,
+          userChatRole: "MEMBER",
+          joinedAt: new Date(now - 3 * 24 * 60 * 60 * 1000),
+        });
+      }
+      messages.push({
+        id: voiceMessageId(room.key, clip.fileId),
+        chummeSubCategoryId: room.id,
+        authorId,
+        // The client keys off voiceMessage and never renders content alongside.
+        content: Prisma.DbNull,
+        voiceMessageId: clip.fileId,
+        // Spread across the last few hours, newest last, so they read as recent.
+        createdAt: new Date(now - (roomClips.length - i) * 47 * 60 * 1000),
+      });
+    });
+    byRoom[room.name] = roomClips.length;
+  }
+
+  if (memberships.length) {
+    await prisma.roomUserChat.createMany({ data: memberships, skipDuplicates: true });
+  }
+  const inserted = await prisma.roomMessage.createMany({
+    data: messages,
+    skipDuplicates: true,
+  });
+  const unlabeled = clips.filter((c) => !c.synthetic).length;
+  console.log(
+    `🎤 Voice notes: +${inserted.count} (of ${messages.length}) — ` +
+      Object.entries(byRoom).map(([n, c]) => `${n} ${c}`).join(", ") +
+      (unlabeled ? ` · ${unlabeled} clip(s) without an AI-generated label` : ""),
+  );
+  return { added: inserted.count, total: messages.length, byRoom };
 }
 
 async function seedBlackpinkChat(
@@ -817,6 +949,20 @@ export async function purgeBlackpinkBroome(prisma: PrismaClient) {
   // any remaining reply — e.g. a real user's — never becomes a leaf, so it and
   // its ancestors are kept.
   const messageIds = seededMessageIds(plan);
+
+  // Voice notes: their ids derive from (room, file), and the file ids live in
+  // the database, so match candidates against the derived id rather than
+  // deleting "every voice note in these rooms".
+  const roomKeyById = new Map(plan.rooms.map((r) => [r.id, r.key]));
+  const voiceCandidates = await prisma.roomMessage.findMany({
+    where: { chummeSubCategoryId: { in: roomIds }, voiceMessageId: { not: null } },
+    select: { id: true, chummeSubCategoryId: true, voiceMessageId: true },
+  });
+  for (const m of voiceCandidates) {
+    const key = roomKeyById.get(m.chummeSubCategoryId);
+    if (key && m.id === voiceMessageId(key, m.voiceMessageId!)) messageIds.push(m.id);
+  }
+
   let removedMessages = 0;
   let removedReactions = 0;
   for (;;) {
@@ -865,6 +1011,29 @@ export async function purgeBlackpinkBroome(prisma: PrismaClient) {
       userId: { in: memberUserIds },
     },
   });
+
+  // Personas joined only to post a voice note, identified by their derived id.
+  const voiceMemberIds = (
+    await prisma.roomUserChat.findMany({
+      where: {
+        chummeSubCategoryId: { in: roomIds },
+        user: { email: { endsWith: PERSONA_EMAIL_DOMAIN } },
+      },
+      select: { id: true, userId: true, chummeSubCategoryId: true },
+    })
+  )
+    .filter((row) => {
+      const key = roomKeyById.get(row.chummeSubCategoryId);
+      return (
+        key &&
+        row.id === uuidV5(`blackpink-broome:member:${key}:voice:${row.userId}`, NAMESPACE)
+      );
+    })
+    .map((row) => row.id);
+  if (voiceMemberIds.length) {
+    const vm = await prisma.roomUserChat.deleteMany({ where: { id: { in: voiceMemberIds } } });
+    members.count += vm.count;
+  }
 
   // 3. Rooms: only the seeder's ids, and only once nothing else is in them.
   const rooms = await prisma.chummeSubCategory.findMany({

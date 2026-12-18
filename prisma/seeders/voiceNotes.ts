@@ -5,6 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import S3Util from "../../src/utils/s3.util";
+import { readSeedVoiceProvenance } from "../../src/utils/seed-voice-provenance.util";
 import { seedAssetPath } from "./assetPath";
 
 /**
@@ -198,6 +199,8 @@ export type VoiceClip = {
   /** Seconds — the client multiplies by 1000 for display. */
   duration: number;
   label: string;
+  /** True when the File carries an AI-generated `syntheticVoice` disclosure. */
+  synthetic?: boolean;
 };
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -238,7 +241,7 @@ export async function prepareVoiceClips(
   const clips: VoiceClip[] = [];
 
   for (const name of files) {
-    const fullPath = path.join(ASSETS_DIR, name);
+    const fullPath = path.join(assetsDir, name);
     const clip = await ingestClip(prisma, name, fs.readFileSync(fullPath), fullPath, bins);
     if (clip) clips.push(clip);
   }
@@ -253,6 +256,12 @@ export type VoiceSource = {
   buffer: Buffer;
   /** Used for the extension when `name` has none. */
   mimetype?: string;
+  /**
+   * The `<clip>.json` sidecar written by `npm run voice:generate:seeds`. When
+   * present, its AI-generated disclosure is stored on the File so the app shows
+   * the "AI-generated" label on the bubble.
+   */
+  sidecar?: Buffer;
 };
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -300,17 +309,60 @@ export async function prepareVoiceClipsFromBuffers(
     }
 
     const tmp = path.join(os.tmpdir(), `seed-voice-${crypto.randomUUID()}${ext}`);
-    fs.writeFileSync(tmp, new Uint8Array(source.buffer.buffer, source.buffer.byteOffset, source.buffer.byteLength));
+    fs.writeFileSync(tmp, asBytes(source.buffer));
+    // Same layout as on disk (`<audio>.json` beside the audio), so the one
+    // provenance reader serves both paths.
+    if (source.sidecar) fs.writeFileSync(`${tmp}.json`, asBytes(source.sidecar));
     try {
       const clip = await ingestClip(prisma, name, source.buffer, tmp, bins);
       if (clip) clips.push(clip);
     } finally {
       fs.rmSync(tmp, { force: true });
+      fs.rmSync(`${tmp}.json`, { force: true });
     }
   }
 
   console.log(`🎤 Voice clips ready: ${clips.length}`);
   return clips;
+}
+
+/** Zero-copy view: @types/node's Buffer won't narrow to the fs/crypto input types. */
+function asBytes(buffer: Buffer): Uint8Array {
+  return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+}
+
+/**
+ * Voice clips this seeder (or an earlier run of it) already uploaded, read back
+ * from the database — for reusing them without having the audio at hand.
+ *
+ * Only `seeded: true` files. Real users' voice messages are never returned:
+ * reposting someone's own recording under a synthetic persona in another
+ * community would put words in their mouth.
+ */
+export async function findSeededVoiceClips(
+  prisma: PrismaClient,
+): Promise<(VoiceClip & { fileUrl: string | null; transcript?: string })[]> {
+  const files = await prisma.file.findMany({
+    where: {
+      deletedAt: null,
+      fileUrl: { contains: VOICE_KEY_PREFIX },
+      metaData: { path: ["seeded"], equals: true },
+    },
+    select: { id: true, filename: true, fileUrl: true, metaData: true },
+    orderBy: { createdAt: "asc" },
+    take: 200,
+  });
+  return files.map((f) => {
+    const meta = (f.metaData ?? {}) as any;
+    return {
+      fileId: f.id,
+      duration: Number(meta.duration) || 3,
+      label: f.filename ?? f.id,
+      synthetic: meta.syntheticVoice?.version === 1,
+      fileUrl: f.fileUrl,
+      transcript: meta.syntheticVoice?.transcript,
+    };
+  });
 }
 
 type Binaries = { ffmpeg: string | null; ffprobe: string | null };
@@ -352,6 +404,9 @@ async function ingestClip(
   const fileId = uuidV5(`voice:${contentHash}`);
   const key = `${VOICE_KEY_PREFIX}${contentHash}${ext}`;
 
+  // Throws on a malformed sidecar: a generated clip must never go up unlabeled.
+  const syntheticVoice = readSeedVoiceProvenance(fullPath);
+
   const existing = await prisma.file.findUnique({
     where: { id: fileId },
     select: { id: true, fileUrl: true, metaData: true },
@@ -359,11 +414,21 @@ async function ingestClip(
 
   if (existing?.fileUrl) {
     const meta = (existing.metaData ?? {}) as any;
-    console.log(`   ↻ ${name} (already uploaded)`);
+    // An earlier run may have uploaded these bytes before the sidecar existed.
+    if (syntheticVoice && meta.syntheticVoice?.version !== 1) {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { metaData: { ...meta, syntheticVoice } },
+      });
+      console.log(`   ↻ ${name} (already uploaded — AI label added)`);
+    } else {
+      console.log(`   ↻ ${name} (already uploaded)`);
+    }
     return {
       fileId: existing.id,
       duration: Number(meta.duration) || 3,
       label: name,
+      synthetic: Boolean(syntheticVoice) || meta.syntheticVoice?.version === 1,
     };
   }
 
@@ -388,21 +453,23 @@ async function ingestClip(
     return null;
   }
 
+  const metaData = {
+    duration,
+    waveform,
+    seeded: true,
+    ...(syntheticVoice ? { syntheticVoice } : {}),
+  };
   await prisma.file.upsert({
     where: { id: fileId },
-    update: { fileUrl, metaData: { duration, waveform, seeded: true } },
-    create: {
-      id: fileId,
-      filename: name,
-      fileUrl,
-      metaData: { duration, waveform, seeded: true },
-    },
+    update: { fileUrl, metaData },
+    create: { id: fileId, filename: name, fileUrl, metaData },
   });
 
   console.log(
-    `   ✓ ${name} — ${duration.toFixed(1)}s, ${waveform.length} bars → ${key}`,
+    `   ✓ ${name} — ${duration.toFixed(1)}s, ${waveform.length} bars → ${key}` +
+      (syntheticVoice ? " (AI-generated)" : ""),
   );
-  return { fileId, duration, label: name };
+  return { fileId, duration, label: name, synthetic: Boolean(syntheticVoice) };
 }
 
 /** Prefix every seeded clip is uploaded under. Scopes both listing and deletion. */

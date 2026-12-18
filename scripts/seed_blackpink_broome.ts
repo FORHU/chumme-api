@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
+import { prepareVoiceClips } from "../prisma/seeders/voiceNotes";
 import {
+  BLACKPINK_VOICE_DIR,
   BROOME,
   BLACKPINK_COMMUNITY_NAME,
   planBlackpinkBroome,
@@ -19,7 +21,9 @@ import {
  *   npm run db:seed:blackpink -- --with-links   also post the curated BLACKPINK clips in the lounge
  *   npm run db:seed:blackpink -- --with-chat    also post the scripted fan chat (blackpinkChat.data.ts)
  *                                               as the @chumme.local personas, who become room MEMBERs
- *   npm run db:seed:blackpink -- --adopt        take over an existing "BLACKPINK Broome" not made by this seeder
+ *   npm run db:seed:blackpink -- --with-voices  also post the AI-generated voice notes in
+ *                                               prisma/seed-assets/voice/blackpink/ (uploads to S3)
+ *   npm run db:seed:blackpink -- --adopt       take over an existing "BLACKPINK Broome" not made by this seeder
  *   npm run db:seed:blackpink -- --purge        remove only rows this seeder wrote (keeps anything others added)
  *
  * Check DATABASE_URL first: the staging database is shared with other projects.
@@ -77,10 +81,14 @@ async function main() {
       await purgeBlackpinkBroome(prisma);
       return;
     }
+    const voiceClips = args.includes("--with-voices")
+      ? await prepareVoiceClips(prisma, BLACKPINK_VOICE_DIR)
+      : undefined;
     await seedBlackpinkBroome(prisma, {
       adopt: args.includes("--adopt"),
       withLinks: args.includes("--with-links"),
       withChat,
+      voiceClips,
     });
   } catch (error) {
     console.error(`❌ ${BLACKPINK_COMMUNITY_NAME} seeding failed:`, error);
