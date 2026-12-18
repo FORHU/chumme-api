@@ -37,7 +37,7 @@ export const BLACKPINK_BROOME_MARKER = "[seeded:blackpink-broome]";
 
 const NAMESPACE = "b1ac0f1e-5e6d-4c2a-9b7e-0b1000e00001";
 
-export const BLACKPINK_COMMUNITY_NAME = "Black Pink";
+export const BLACKPINK_COMMUNITY_NAME = "BLACKPINK Broome";
 
 export const BROOME = {
   city: "Broome",
