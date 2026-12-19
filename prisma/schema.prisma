@@ -139,6 +139,7 @@ model File {
   personaVideo  ChummeArtistPersona? @relation("PersonaVideoFile")
   voiceMessages      RoomMessage[]      @relation("VoiceMessageFile")
   videoMessages      RoomMessage[]      @relation("VideoMessageFile")
+  imageMessages      RoomMessage[]      @relation("ImageMessageFile")
   sportVoiceMessages SportRoomMessage[] @relation("SportVoiceMessageFile")
   users         User[]               @relation("UserAvatar")
 }
@@ -588,6 +589,14 @@ model RoomMessage {
   /// See room-message-attachment.util.ts. Content stays "GIF" / "Sticker" so
   /// older builds still show something.
   attachment          Json?
+  /// A photo. Community Admins only, like video, and only on a top-level
+  /// message: every top-level message is a post in the room's feed, and its
+  /// replies are its comments.
+  imageMessageId      String?
+  /// Set while the message is pinned to the top of the room by a Community
+  /// Admin. At most RoomMessagePinSvc.MAX_PINS per room.
+  pinnedAt            DateTime?
+  pinnedById          String?
   parentMessageId     String?
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
@@ -598,12 +607,14 @@ model RoomMessage {
   replies             RoomMessage[]         @relation("ThreadedMessages")
   voiceMessage        File?                 @relation("VoiceMessageFile", fields: [voiceMessageId], references: [id])
   videoMessage        File?                 @relation("VideoMessageFile", fields: [videoMessageId], references: [id])
+  imageMessage        File?                 @relation("ImageMessageFile", fields: [imageMessageId], references: [id])
   reactions           RoomMessageReaction[] @relation("MessageReactions")
   clipDiscussion      ClipDiscussion?
 
   @@index([chummeSubCategoryId, createdAt])
   @@index([authorId, createdAt])
   @@index([parentMessageId, createdAt])
+  @@index([chummeSubCategoryId, pinnedAt])
 }
 
 enum CircleJoinStatus {

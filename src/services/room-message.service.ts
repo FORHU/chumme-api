@@ -2,8 +2,14 @@ import RoomMessageRepo from "../repositories/room-message.repository";
 import RoomUserChatRepo from "../repositories/room-user-chat.repository";
 import RoomMediaPolicySvc from "./room-media-policy.service";
 import ReplyPushSvc from "./reply-push.service";
+import ChummeSubCategorySvc from "./chumme-subcategory.service";
 import CacheUtil from "../utils/cache.util";
-import { BadRequestError } from "../utils/error.util";
+import S3Util from "../utils/s3.util";
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from "../utils/error.util";
 import { prisma } from "../utils/prisma";
 import logger from "../utils/logger";
 import { parseMessageAttachment } from "../utils/room-message-attachment.util";
@@ -24,14 +30,23 @@ export default class RoomMessageSvc {
     waveform?: number[];
     /** A KLIPY GIF or sticker; checked by parseMessageAttachment. */
     attachment?: unknown;
+    /**
+     * A photo: a File uploaded under the `images` category. Community
+     * Admins only, like video, and only on a top-level message (a post).
+     */
+    imageMessageId?: string;
+    /** The photo's pixel size, client-reported, for laying the card out. */
+    imageWidth?: number;
+    imageHeight?: number;
   }) {
-    // 0. Shape check first: it needs no database.
+    // 0. Shape checks first: they need no database.
     const attachment = parseMessageAttachment(data.attachment);
     if (attachment && (data.voiceMessageId || data.videoMessageId)) {
       throw new BadRequestError(
         "A message can carry a GIF or sticker, or a voice note or video — not both",
       );
     }
+    this.assertImageShape(data, attachment != null);
 
     // 1. Verify user is a member of the room
     const isMember = await RoomUserChatRepo.isMember(
@@ -52,6 +67,25 @@ export default class RoomMessageSvc {
       if (!parent) throw new Error("Parent message not found");
       if (parent.chummeSubCategoryId !== data.chummeSubCategoryId) {
         throw new Error("Parent message does not belong to this room");
+      }
+    }
+
+    // 2b. Photos are the Community Admin's, like video.
+    if (data.imageMessageId) {
+      const isAdmin = await RoomMediaPolicySvc.isCommunityAdmin(
+        data.chummeSubCategoryId,
+        data.userId,
+      );
+      if (!isAdmin) {
+        throw new ForbiddenError(
+          "Only the community admin can share photos in this room",
+        );
+      }
+      await this.assertOwnImage(data.imageMessageId, data.userId);
+      const width = Number(data.imageWidth);
+      const height = Number(data.imageHeight);
+      if (width > 0 && height > 0) {
+        await this.persistMediaMeta(data.imageMessageId, { width, height });
       }
     }
 
@@ -115,6 +149,7 @@ export default class RoomMessageSvc {
       content: data.content,
       voiceMessageId: data.voiceMessageId,
       videoMessageId: data.videoMessageId,
+      imageMessageId: data.imageMessageId,
       parentMessageId: data.parentMessageId,
       attachment,
     });
@@ -124,6 +159,49 @@ export default class RoomMessageSvc {
     if (message.parentMessageId) void ReplyPushSvc.notify(message);
 
     return message;
+  }
+
+  /**
+   * Every top-level message is a post in the room's feed; its replies are its
+   * comments. A photo goes on a post only (not a comment), alone: no voice
+   * note, video or GIF beside it. Its caption may be empty.
+   */
+  static assertImageShape(
+    data: {
+      imageMessageId?: string;
+      voiceMessageId?: string;
+      videoMessageId?: string;
+      parentMessageId?: string;
+    },
+    hasAttachment: boolean,
+  ) {
+    if (!data.imageMessageId) return;
+    if (data.parentMessageId) {
+      throw new BadRequestError("Photos can be posted, not commented");
+    }
+    if (data.voiceMessageId || data.videoMessageId || hasAttachment) {
+      throw new BadRequestError(
+        "A post can carry one photo, video, voice note or GIF",
+      );
+    }
+  }
+
+  /**
+   * The photo must be an image this user uploaded: upload-policy.ts files
+   * every image under `images/<userId>/`, with its type checked at signing.
+   */
+  static async assertOwnImage(fileId: string, userId: string) {
+    const file = await prisma.file.findUnique({
+      where: { id: fileId },
+      select: { fileUrl: true, deletedAt: true },
+    });
+    if (!file || file.deletedAt || !file.fileUrl) {
+      throw new NotFoundError("Photo not found");
+    }
+    const key: string | undefined = (S3Util as any).getKeyFromUrl(file.fileUrl);
+    if (!key?.startsWith(`images/${userId}/`)) {
+      throw new BadRequestError("That file isn't a photo you uploaded");
+    }
   }
 
   /**
@@ -176,11 +254,28 @@ export default class RoomMessageSvc {
     }
 
     // 2. Fetch messages
-    return RoomMessageRepo.getRoomMessages(
+    const messages = await RoomMessageRepo.getRoomMessages(
       chummeSubCategoryId,
       page,
       limit,
       parentMessageId,
+    );
+    return this.withImageNotes(messages);
+  }
+
+  /**
+   * Adds `imageNote` (a signed URL and the photo's size) to each post with a
+   * photo. History rows are otherwise returned as stored, as before.
+   */
+  static async withImageNotes<T extends { imageMessage?: unknown }>(
+    messages: T[],
+  ) {
+    return Promise.all(
+      messages.map(async (m) =>
+        m.imageMessage
+          ? { ...m, imageNote: await ChummeSubCategorySvc.imageNoteFor(m) }
+          : m,
+      ),
     );
   }
 

@@ -1,6 +1,7 @@
 import RoomMessageSvc from "../services/room-message.service";
 import CircleAccessSvc from "../services/circle-access.service";
 import RoomMediaPolicySvc from "../services/room-media-policy.service";
+import RoomMessagePinSvc from "../services/room-message-pin.service";
 import { Request, Response } from "express";
 import Joi from "joi";
 
@@ -21,6 +22,9 @@ export default class RoomMessageCtrl {
       waveform: Joi.array().items(Joi.number()).optional(),
       // Checked field by field in RoomMessageSvc (parseMessageAttachment).
       attachment: Joi.object().unknown(true).optional(),
+      imageMessageId: Joi.string().uuid().optional(),
+      imageWidth: Joi.number().min(1).optional(),
+      imageHeight: Joi.number().min(1).optional(),
     });
 
     const { error, value } = schema.validate(req.body);
@@ -110,6 +114,25 @@ export default class RoomMessageCtrl {
           hasMore: response?.length === limit,
         },
       });
+    } catch (err: any) {
+      return res
+        .status(err.statusCode || 400)
+        .json({ message: err.message || err });
+    }
+  }
+
+  /**
+   * The room's pinned messages, newest pin first. Pinning and unpinning go
+   * over the socket (`set_message_pinned`) so the room updates live.
+   */
+  static async getPinnedMessages(req: Request, res: Response) {
+    const userId = (req as any).user.id;
+    const { chummeSubCategoryId } = req.params;
+
+    try {
+      await CircleAccessSvc.assertRoomAccess(chummeSubCategoryId, userId);
+      const pins = await RoomMessagePinSvc.list(chummeSubCategoryId);
+      return res.json({ success: true, data: pins });
     } catch (err: any) {
       return res
         .status(err.statusCode || 400)

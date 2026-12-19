@@ -314,6 +314,19 @@ export default class ChummeSubCategorySvc {
       user: msg.author,
       voiceNote,
       videoNote,
+      imageNote: await this.imageNoteFor(msg),
+    };
+  }
+
+  /** A post's photo: a signed URL plus its size when the app reported it. */
+  static async imageNoteFor(msg: any) {
+    const file = msg.imageMessage;
+    if (!file?.fileUrl) return undefined;
+    const meta = file.metaData ?? {};
+    return {
+      imageUrl: await this.signFileUrl(file.fileUrl),
+      width: meta.width,
+      height: meta.height,
     };
   }
 
