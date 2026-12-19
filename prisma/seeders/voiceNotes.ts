@@ -5,6 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import S3Util from "../../src/utils/s3.util";
+import { readSeedVoiceProvenance } from "../../src/utils/seed-voice-provenance.util";
 import { seedAssetPath } from "./assetPath";
 
 /**
@@ -238,8 +239,15 @@ export async function prepareVoiceClips(
   const clips: VoiceClip[] = [];
 
   for (const name of files) {
-    const fullPath = path.join(ASSETS_DIR, name);
-    const clip = await ingestClip(prisma, name, fs.readFileSync(fullPath), fullPath, bins);
+    const fullPath = path.join(assetsDir, name);
+    const clip = await ingestClip(
+      prisma,
+      name,
+      fs.readFileSync(fullPath),
+      fullPath,
+      bins,
+      readSeedVoiceProvenance(fullPath),
+    );
     if (clip) clips.push(clip);
   }
 
@@ -329,6 +337,10 @@ function resolveBinariesLogged(): Binaries {
 /**
  * Probe, upload and record one clip. Returns null when the upload fails, so a
  * single bad file doesn't abort the rest.
+ *
+ * `syntheticVoice` is the clip's AI disclosure, when it has one. It is written
+ * even when the audio is already uploaded, so a clip seeded before it was
+ * marked gets its label.
  */
 async function ingestClip(
   prisma: PrismaClient,
@@ -336,6 +348,7 @@ async function ingestClip(
   buffer: Buffer,
   fullPath: string,
   { ffmpeg, ffprobe }: Binaries,
+  syntheticVoice: ReturnType<typeof readSeedVoiceProvenance> = null,
 ): Promise<VoiceClip | null> {
   const ext = path.extname(name).toLowerCase();
 
@@ -359,6 +372,20 @@ async function ingestClip(
 
   if (existing?.fileUrl) {
     const meta = (existing.metaData ?? {}) as any;
+    if (syntheticVoice)
+      await prisma.file.update({
+        where: { id: existing.id },
+        data: {
+          metaData: {
+            ...meta,
+            seeded: true,
+            syntheticVoice: {
+              ...(meta.syntheticVoice || {}),
+              ...syntheticVoice,
+            },
+          },
+        },
+      });
     console.log(`   ↻ ${name} (already uploaded)`);
     return {
       fileId: existing.id,
@@ -388,15 +415,17 @@ async function ingestClip(
     return null;
   }
 
+  const metaData = {
+    ...((existing?.metaData as Record<string, any>) || {}),
+    duration,
+    waveform,
+    seeded: true,
+    ...(syntheticVoice ? { syntheticVoice } : {}),
+  };
   await prisma.file.upsert({
     where: { id: fileId },
-    update: { fileUrl, metaData: { duration, waveform, seeded: true } },
-    create: {
-      id: fileId,
-      filename: name,
-      fileUrl,
-      metaData: { duration, waveform, seeded: true },
-    },
+    update: { fileUrl, metaData },
+    create: { id: fileId, filename: name, fileUrl, metaData },
   });
 
   console.log(
