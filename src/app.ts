@@ -17,6 +17,8 @@ import { safeErrorResponse } from "./middleware/safe-error-response.middleware";
 import { SchedulingService } from "./services/net-communities/ingestion/scheduling.service";
 import { AudioMergeWorker } from "./listeners/audio-merge.listener";
 import { IngestionWorker } from "./listeners/ingestion.listener";
+import SportPollingService from "./services/sport-polling.service";
+import SportReminderWorker from "./services/sport-reminder-worker.service";
 
 // BigInt serialization fix for JSON responses
 (BigInt.prototype as any).toJSON = function () {
@@ -96,6 +98,20 @@ connectToPrisma()
     const startWorkers = process.env.START_WORKERS !== "false";
 
     if (startWorkers) {
+      // Sports fixtures, live scores and kickoff reminders. A match room only
+      // opens once the poller has saved its fixture. First, because the
+      // ingestion scheduler below waits for a whole pass before it returns.
+      //
+      // worker.ts starts these too. Where it runs as its own process, set
+      // START_WORKERS=false here, or ESPN is polled twice.
+      try {
+        SportReminderWorker.start();
+        await SportPollingService.start();
+        logger.info("Sports poller & reminders initialized successfully");
+      } catch (error) {
+        logger.error("Failed to initialize Sports poller:", error);
+      }
+
       // Audio Merge Worker (background FFmpeg processing)
       try {
         const audioMergeWorker = new AudioMergeWorker();
