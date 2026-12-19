@@ -326,4 +326,31 @@ describe("seeded audio disclosure", () => {
     assert.equal(updated.syntheticVoice.provider, "gemini");
     assert.deepEqual(updated.waveform, [0.2]);
   });
+  it("stores the disclosure with a newly uploaded seed clip", async () => {
+    const file = path.join(directory, "comment.mp3");
+    fs.writeFileSync(file, Buffer.from("new-audio"));
+    fs.writeFileSync(
+      `${file}.json`,
+      JSON.stringify({ syntheticVoice: marker }),
+    );
+    stub(
+      S3Util,
+      "uploadFileWithKey",
+      async (_audio: Buffer, key: string) => `https://cdn.test/${key}`,
+    );
+    let created: any;
+    const prisma = {
+      file: {
+        findUnique: async () => null,
+        upsert: async (query: any) => {
+          created = query.create;
+        },
+      },
+    };
+    const clips = await prepareVoiceClips(prisma as any, directory);
+    assert.equal(clips.length, 1);
+    assert.match(created.fileUrl, /seed\/voice\//);
+    assert.equal(created.metaData.syntheticVoice.label, "AI-generated");
+    assert.equal(created.metaData.seeded, true);
+  });
 });
