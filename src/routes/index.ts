@@ -45,6 +45,7 @@ import monitoringRoute from "./web/monitoring.route";
 import discoveryRoute from "./discovery.route";
 import onboardingRoute from "./onboarding.route";
 import systemAssetRoute from "./system-asset.route";
+import adminSeedRoute from "./admin-seed.route";
 
 const router = express.Router();
 
@@ -102,5 +103,6 @@ router.use("/v1/sports", sportRoute);
 router.use("/v1/synthetic-voice", syntheticVoiceRoute);
 router.use("/v1/ingestion-schedules", ingestionScheduleRoute);
 router.use("/v1/apk", apkRoute);
+router.use("/v1/admin/seed", adminSeedRoute);
 
 export default router;

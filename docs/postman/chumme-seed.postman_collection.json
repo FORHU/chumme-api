@@ -1,0 +1,205 @@
+{
+  "info": {
+    "name": "Chumme Seeding",
+    "description": "Add a demo community, its rooms and posts through the API.\n\n1. In the collection's Variables tab, set baseUrl (ending in /api/v1), email and password. The account must be an ADMIN, SUPER_ADMIN or DEVELOPER. Use Current value, so your password isn't exported.\n2. Run the requests in order.\n\nNothing is ever edited or deleted. Sending the same JSON again adds nothing. See docs/api-seeding.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{authToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3002/api/v1"
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "authToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Log in",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Saves the token for the other requests.",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('Logged in', () => pm.expect(body.data && body.data.accessToken).to.be.a('string'));",
+              "pm.collectionVariables.set('authToken', body.data.accessToken);",
+              "pm.test('Account may seed', () => pm.expect(body.data.user.role).to.be.oneOf(['ADMIN', 'SUPER_ADMIN', 'DEVELOPER']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. List fan accounts",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/admin/seed/personas",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "seed",
+            "personas"
+          ]
+        },
+        "description": "Usernames allowed as `author`."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepted', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Check the JSON (dry run)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/admin/seed/community",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "seed",
+            "community"
+          ]
+        },
+        "description": "Writes nothing. `added` is what step 4 would add.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dryRun\": true,\n  \"community\": {\n    \"key\": \"demo-manila-fans\",\n    \"name\": \"Manila Fans Demo\",\n    \"note\": \"A place for fans in Manila.\",\n    \"traits\": \"COMMUNITIES\",\n    \"countries\": [\n      \"PH\"\n    ],\n    \"location\": {\n      \"lat\": 14.5995,\n      \"lng\": 120.9842\n    },\n    \"emojiIcon\": \"💜\",\n    \"color\": \"#F7A7BB\",\n    \"tags\": [\n      \"demo\",\n      \"manila\"\n    ],\n    \"keywords\": [\n      \"manila\",\n      \"fans\"\n    ]\n  },\n  \"rooms\": [\n    {\n      \"key\": \"lounge\",\n      \"name\": \"Lounge\",\n      \"note\": \"Say hi.\",\n      \"messages\": [\n        {\n          \"key\": \"hello\",\n          \"author\": \"mira_dlc\",\n          \"text\": \"Hello everyone! Who's from Manila?\",\n          \"minutesAgo\": 300,\n          \"reactions\": [\n            {\n              \"author\": \"kenji.aoki\",\n              \"emoji\": \"💜\"\n            },\n            {\n              \"author\": \"bea_santos\",\n              \"emoji\": \"👋\"\n            }\n          ]\n        },\n        {\n          \"key\": \"hello-reply\",\n          \"author\": \"bea_santos\",\n          \"text\": \"Me! Quezon City here\",\n          \"minutesAgo\": 280,\n          \"replyTo\": \"hello\"\n        },\n        {\n          \"key\": \"nasa-link\",\n          \"author\": \"tashaB\",\n          \"text\": \"Look at this https://www.facebook.com/NASA\",\n          \"minutesAgo\": 45\n        }\n      ]\n    },\n    {\n      \"key\": \"concerts\",\n      \"name\": \"Concert Plans\",\n      \"messages\": [\n        {\n          \"key\": \"next-show\",\n          \"author\": \"noahk\",\n          \"text\": \"Which show is everyone going to next?\",\n          \"minutesAgo\": 120\n        }\n      ]\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepted', () => pm.response.to.have.status(200));",
+              "pm.test('Nothing written', () => pm.expect(pm.response.json().data.dryRun).to.equal(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Seed it (WRITES DATA)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/admin/seed/community",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "seed",
+            "community"
+          ]
+        },
+        "description": "Same JSON with `dryRun` false. Check baseUrl first: this writes to that server.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dryRun\": false,\n  \"community\": {\n    \"key\": \"demo-manila-fans\",\n    \"name\": \"Manila Fans Demo\",\n    \"note\": \"A place for fans in Manila.\",\n    \"traits\": \"COMMUNITIES\",\n    \"countries\": [\n      \"PH\"\n    ],\n    \"location\": {\n      \"lat\": 14.5995,\n      \"lng\": 120.9842\n    },\n    \"emojiIcon\": \"💜\",\n    \"color\": \"#F7A7BB\",\n    \"tags\": [\n      \"demo\",\n      \"manila\"\n    ],\n    \"keywords\": [\n      \"manila\",\n      \"fans\"\n    ]\n  },\n  \"rooms\": [\n    {\n      \"key\": \"lounge\",\n      \"name\": \"Lounge\",\n      \"note\": \"Say hi.\",\n      \"messages\": [\n        {\n          \"key\": \"hello\",\n          \"author\": \"mira_dlc\",\n          \"text\": \"Hello everyone! Who's from Manila?\",\n          \"minutesAgo\": 300,\n          \"reactions\": [\n            {\n              \"author\": \"kenji.aoki\",\n              \"emoji\": \"💜\"\n            },\n            {\n              \"author\": \"bea_santos\",\n              \"emoji\": \"👋\"\n            }\n          ]\n        },\n        {\n          \"key\": \"hello-reply\",\n          \"author\": \"bea_santos\",\n          \"text\": \"Me! Quezon City here\",\n          \"minutesAgo\": 280,\n          \"replyTo\": \"hello\"\n        },\n        {\n          \"key\": \"nasa-link\",\n          \"author\": \"tashaB\",\n          \"text\": \"Look at this https://www.facebook.com/NASA\",\n          \"minutesAgo\": 45\n        }\n      ]\n    },\n    {\n      \"key\": \"concerts\",\n      \"name\": \"Concert Plans\",\n      \"messages\": [\n        {\n          \"key\": \"next-show\",\n          \"author\": \"noahk\",\n          \"text\": \"Which show is everyone going to next?\",\n          \"minutesAgo\": 120\n        }\n      ]\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepted', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
