@@ -1,6 +1,6 @@
 import { PrismaClient, UserRole, Prisma } from "@prisma/client";
 import crypto from "crypto";
-import { prepareVoiceClips, purgeSeededVoiceNotes } from "./voiceNotes";
+import { prepareVoiceClips, purgeSeededVoiceNotes, VoiceClip } from "./voiceNotes";
 
 /**
  * Seeds dummy chat history into every ChummeSubCategory.
@@ -695,43 +695,80 @@ type PendingReaction = {
   createdAt: Date;
 };
 
-export async function seedRoomChats(prisma: PrismaClient) {
+export type SeedRoomChatsOptions = {
+  /** Only seed these rooms. Omitted → every room, as before. */
+  roomIds?: string[];
+  /**
+   * Clips to attach instead of reading `prisma/seed-assets/voice/`. The admin
+   * seed endpoint passes the ones uploaded with the request.
+   */
+  voiceClips?: VoiceClip[];
+  /** Overrides SEED_CHAT_MESSAGES_PER_ROOM. */
+  messagesPerRoom?: number;
+  /** Overrides SEED_VOICE_RATIO. */
+  voiceRatio?: number;
+};
+
+export type SeedRoomChatsResult = {
+  rooms: { id: string; name: string }[];
+  members: number;
+  messages: number;
+  replies: number;
+  reactions: number;
+  voiceNotes: number;
+  voiceClips: number;
+};
+
+export async function seedRoomChats(
+  prisma: PrismaClient,
+  options: SeedRoomChatsOptions = {},
+): Promise<SeedRoomChatsResult> {
   console.log("🌱 Seeding dummy chat history into community rooms...");
 
-  const messagesPerRoom = Number(process.env.SEED_CHAT_MESSAGES_PER_ROOM) || 24;
+  const messagesPerRoom =
+    options.messagesPerRoom || Number(process.env.SEED_CHAT_MESSAGES_PER_ROOM) || 24;
   // High enough to cover every room the globe seeder creates (~654). The cap
   // exists as a brake for ad-hoc runs, not as a default that silently leaves
   // two thirds of the map opening into empty rooms.
   const roomLimit = Number(process.env.SEED_CHAT_ROOM_LIMIT) || 2000;
 
   const rooms = await prisma.chummeSubCategory.findMany({
-    // Geographic starters remain empty until people participate. Never expand
-    // demo conversations into millions of manufactured histories.
     where: {
       deletedAt: null,
-      OR: [
-        { note: null },
-        { NOT: { note: { startsWith: "[seeded:geography:v1]" } } },
-      ],
+      ...(options.roomIds ? { id: { in: options.roomIds } } : {}),
     },
     select: { id: true, name: true, chummeCategoryId: true },
     orderBy: { createdAt: "asc" },
     take: roomLimit,
   });
 
+  const empty: SeedRoomChatsResult = {
+    rooms: [],
+    members: 0,
+    messages: 0,
+    replies: 0,
+    reactions: 0,
+    voiceNotes: 0,
+    voiceClips: 0,
+  };
+
   if (rooms.length === 0) {
     console.log("⚠️ No subcategories found. Run the category seeder first.");
-    return;
+    return empty;
   }
 
   const personas = await ensurePersonas(prisma);
-  const voiceClips = await prepareVoiceClips(prisma);
+  const voiceClips = options.voiceClips ?? (await prepareVoiceClips(prisma));
 
   // Share of messages that become voice notes. Kept low on purpose: a room
   // where every third message is a voice note is not what a busy chat looks
-  // like, and it makes the text content impossible to skim.
+  // like, and it makes the text content impossible to skim. Capped below 1:
+  // a room made only of voice notes has no text left to read at all.
   const voiceRatio = voiceClips.length
-    ? Number(process.env.SEED_VOICE_RATIO) || 0.12
+    ? Math.min(
+        0.9,
+        Math.max(0, options.voiceRatio ?? (Number(process.env.SEED_VOICE_RATIO) || 0.12)),
+      )
     : 0;
 
   // Voice notes arrive in runs, not sprinkled one at a time. When someone sends
@@ -1049,6 +1086,16 @@ export async function seedRoomChats(prisma: PrismaClient) {
   console.log(
     `🎉 Seeded chat history across ${rooms.length} rooms (~${messagesPerRoom} messages each).`,
   );
+
+  return {
+    rooms: rooms.map((r) => ({ id: r.id, name: r.name })),
+    members: insertedMembers.count,
+    messages: insertedTopLevel.count,
+    replies: insertedReplies.count,
+    reactions: insertedReactions.count,
+    voiceNotes: voiceCount,
+    voiceClips: voiceClips.length,
+  };
 }
 
 /** Postgres copes with far larger `IN` lists, but this keeps statements sane. */

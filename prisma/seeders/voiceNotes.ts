@@ -2,9 +2,10 @@ import { PrismaClient } from "@prisma/client";
 import { execFileSync } from "child_process";
 import crypto from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import S3Util from "../../src/utils/s3.util";
-import { readSeedVoiceProvenance } from "../../src/utils/seed-voice-provenance.util";
+import { seedAssetPath } from "./assetPath";
 
 /**
  * Turns a folder of MP3s into reusable voice-note attachments for seeded chats.
@@ -26,7 +27,7 @@ import { readSeedVoiceProvenance } from "../../src/utils/seed-voice-provenance.u
 const VOICE_NAMESPACE = "7c2f5a91-3e8d-4b17-9a24-6d1f0e8c5b33";
 
 /** Where to look for source audio, relative to the api package root. */
-const ASSETS_DIR = path.join(__dirname, "..", "seed-assets", "voice");
+const ASSETS_DIR = seedAssetPath("voice");
 
 const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".wav", ".ogg"]);
 
@@ -233,116 +234,175 @@ export async function prepareVoiceClips(
     return [];
   }
 
-  const { ffmpeg, ffprobe } = resolveBinaries();
-  if (!ffprobe) {
-    console.log(
-      "⚠️ ffprobe unavailable — falling back to estimated durations.",
-    );
-  }
-  if (!ffmpeg) {
-    console.log("⚠️ ffmpeg unavailable — falling back to synthetic waveforms.");
-  }
-
+  const bins = resolveBinariesLogged();
   const clips: VoiceClip[] = [];
 
   for (const name of files) {
-    const fullPath = path.join(assetsDir, name);
-    const syntheticVoice = readSeedVoiceProvenance(fullPath);
-    const buffer = fs.readFileSync(fullPath);
-    const ext = path.extname(name).toLowerCase();
-
-    // Content hash, not filename: renaming a clip shouldn't orphan its upload,
-    // and editing one shouldn't quietly keep serving the old bytes.
-    // Zero-copy view rather than the Buffer itself: @types/node types Buffer
-    // with an ArrayBufferLike backing store that won't narrow to BinaryLike.
-    const contentHash = crypto
-      .createHash("sha256")
-      .update(
-        new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
-      )
-      .digest("hex")
-      .slice(0, 16);
-
-    const fileId = uuidV5(`voice:${contentHash}`);
-    const key = `seed/voice/${contentHash}${ext}`;
-
-    const existing = await prisma.file.findUnique({
-      where: { id: fileId },
-      select: { id: true, fileUrl: true, metaData: true },
-    });
-
-    if (existing?.fileUrl) {
-      const meta = (existing.metaData ?? {}) as any;
-      if (syntheticVoice)
-        await prisma.file.update({
-          where: { id: existing.id },
-          data: {
-            metaData: {
-              ...meta,
-              seeded: true,
-              syntheticVoice: {
-                ...(meta.syntheticVoice || {}),
-                ...syntheticVoice,
-              },
-            },
-          },
-        });
-      clips.push({
-        fileId: existing.id,
-        duration: Number(meta.duration) || 3,
-        label: name,
-      });
-      console.log(`   ↻ ${name} (already uploaded)`);
-      continue;
-    }
-
-    const duration =
-      probeDuration(ffprobe, fullPath) ??
-      // ~128kbps is the usual case for voice-grade MP3; only used when ffprobe
-      // is missing, purely so the bubble shows something sane.
-      Math.max(1, Math.round(buffer.length / 16000));
-
-    const waveform =
-      extractWaveform(ffmpeg, fullPath) ?? syntheticWaveform(contentHash);
-
-    let fileUrl: string;
-    try {
-      fileUrl = await S3Util.uploadFileWithKey(
-        buffer,
-        key,
-        MIME_BY_EXT[ext] ?? "audio/mpeg",
-      );
-    } catch (err: any) {
-      console.error(`   ✗ ${name}: upload failed — ${err?.message ?? err}`);
-      continue;
-    }
-
-    const metaData = {
-      ...((existing?.metaData as Record<string, any>) || {}),
-      duration,
-      waveform,
-      seeded: true,
-      ...(syntheticVoice ? { syntheticVoice } : {}),
-    };
-    await prisma.file.upsert({
-      where: { id: fileId },
-      update: { fileUrl, metaData },
-      create: {
-        id: fileId,
-        filename: name,
-        fileUrl,
-        metaData,
-      },
-    });
-
-    clips.push({ fileId, duration, label: name });
-    console.log(
-      `   ✓ ${name} — ${duration.toFixed(1)}s, ${waveform.length} bars → ${key}`,
-    );
+    const fullPath = path.join(ASSETS_DIR, name);
+    const clip = await ingestClip(prisma, name, fs.readFileSync(fullPath), fullPath, bins);
+    if (clip) clips.push(clip);
   }
 
   console.log(`🎤 Voice clips ready: ${clips.length}`);
   return clips;
+}
+
+/** An audio file that arrived in memory — e.g. a multipart upload. */
+export type VoiceSource = {
+  name: string;
+  buffer: Buffer;
+  /** Used for the extension when `name` has none. */
+  mimetype?: string;
+};
+
+const EXT_BY_MIME: Record<string, string> = {
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/mpeg3": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/m4a": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/aac": ".aac",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/ogg": ".ogg",
+};
+
+/**
+ * Same as `prepareVoiceClips`, but for audio held in memory rather than read
+ * from `prisma/seed-assets/voice/`. This is what the admin seed endpoint uses:
+ * the deployed server has no clips on disk (they are git-ignored), so they are
+ * sent with the request instead.
+ *
+ * ffprobe/ffmpeg only read from a path, so each buffer is written to a temp
+ * file for the duration of its probe.
+ */
+export async function prepareVoiceClipsFromBuffers(
+  prisma: PrismaClient,
+  sources: VoiceSource[],
+): Promise<VoiceClip[]> {
+  if (sources.length === 0) return [];
+
+  const bins = resolveBinariesLogged();
+  const clips: VoiceClip[] = [];
+
+  for (const source of sources) {
+    let name = path.basename(source.name || "clip");
+    let ext = path.extname(name).toLowerCase();
+    if (!AUDIO_EXTENSIONS.has(ext)) {
+      const fromMime = source.mimetype ? EXT_BY_MIME[source.mimetype] : undefined;
+      if (!fromMime) {
+        console.log(`   ⤫ ${name}: not an accepted audio type — skipped`);
+        continue;
+      }
+      name = `${name}${fromMime}`;
+      ext = fromMime;
+    }
+
+    const tmp = path.join(os.tmpdir(), `seed-voice-${crypto.randomUUID()}${ext}`);
+    fs.writeFileSync(tmp, new Uint8Array(source.buffer.buffer, source.buffer.byteOffset, source.buffer.byteLength));
+    try {
+      const clip = await ingestClip(prisma, name, source.buffer, tmp, bins);
+      if (clip) clips.push(clip);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
+  console.log(`🎤 Voice clips ready: ${clips.length}`);
+  return clips;
+}
+
+type Binaries = { ffmpeg: string | null; ffprobe: string | null };
+
+function resolveBinariesLogged(): Binaries {
+  const bins = resolveBinaries();
+  if (!bins.ffprobe) {
+    console.log("⚠️ ffprobe unavailable — falling back to estimated durations.");
+  }
+  if (!bins.ffmpeg) {
+    console.log("⚠️ ffmpeg unavailable — falling back to synthetic waveforms.");
+  }
+  return bins;
+}
+
+/**
+ * Probe, upload and record one clip. Returns null when the upload fails, so a
+ * single bad file doesn't abort the rest.
+ */
+async function ingestClip(
+  prisma: PrismaClient,
+  name: string,
+  buffer: Buffer,
+  fullPath: string,
+  { ffmpeg, ffprobe }: Binaries,
+): Promise<VoiceClip | null> {
+  const ext = path.extname(name).toLowerCase();
+
+  // Content hash, not filename: renaming a clip shouldn't orphan its upload,
+  // and editing one shouldn't quietly keep serving the old bytes.
+  // Zero-copy view rather than the Buffer itself: @types/node types Buffer
+  // with an ArrayBufferLike backing store that won't narrow to BinaryLike.
+  const contentHash = crypto
+    .createHash("sha256")
+    .update(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength))
+    .digest("hex")
+    .slice(0, 16);
+
+  const fileId = uuidV5(`voice:${contentHash}`);
+  const key = `${VOICE_KEY_PREFIX}${contentHash}${ext}`;
+
+  const existing = await prisma.file.findUnique({
+    where: { id: fileId },
+    select: { id: true, fileUrl: true, metaData: true },
+  });
+
+  if (existing?.fileUrl) {
+    const meta = (existing.metaData ?? {}) as any;
+    console.log(`   ↻ ${name} (already uploaded)`);
+    return {
+      fileId: existing.id,
+      duration: Number(meta.duration) || 3,
+      label: name,
+    };
+  }
+
+  const duration =
+    probeDuration(ffprobe, fullPath) ??
+    // ~128kbps is the usual case for voice-grade MP3; only used when ffprobe
+    // is missing, purely so the bubble shows something sane.
+    Math.max(1, Math.round(buffer.length / 16000));
+
+  const waveform =
+    extractWaveform(ffmpeg, fullPath) ?? syntheticWaveform(contentHash);
+
+  let fileUrl: string;
+  try {
+    fileUrl = await S3Util.uploadFileWithKey(
+      buffer,
+      key,
+      MIME_BY_EXT[ext] ?? "audio/mpeg",
+    );
+  } catch (err: any) {
+    console.error(`   ✗ ${name}: upload failed — ${err?.message ?? err}`);
+    return null;
+  }
+
+  await prisma.file.upsert({
+    where: { id: fileId },
+    update: { fileUrl, metaData: { duration, waveform, seeded: true } },
+    create: {
+      id: fileId,
+      filename: name,
+      fileUrl,
+      metaData: { duration, waveform, seeded: true },
+    },
+  });
+
+  console.log(
+    `   ✓ ${name} — ${duration.toFixed(1)}s, ${waveform.length} bars → ${key}`,
+  );
+  return { fileId, duration, label: name };
 }
 
 /** Prefix every seeded clip is uploaded under. Scopes both listing and deletion. */

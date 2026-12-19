@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import fs from "fs";
 import path from "path";
+import { seedAssetPath } from "./assetPath";
 import {
   PERSONA_EMAIL_DOMAIN,
   pickTheme,
@@ -49,7 +50,7 @@ type SocialLink = {
 };
 
 /** Where the curated list lives, relative to the api package root. */
-const LINKS_FILE = path.resolve(__dirname, "../seed-assets/social-links.json");
+const LINKS_FILE = seedAssetPath("social-links.json");
 
 /**
  * Upper bound on slots per room. Purge and shrink sweep this many, so lowering
@@ -326,7 +327,15 @@ function slotIds(roomId: string, slot: number) {
   };
 }
 
-export async function seedRoomLinks(prisma: PrismaClient) {
+export type SeedRoomLinksOptions = {
+  /** Only post links into these rooms. Omitted → every room, as before. */
+  roomIds?: string[];
+};
+
+export async function seedRoomLinks(
+  prisma: PrismaClient,
+  options: SeedRoomLinksOptions = {},
+): Promise<{ links: number; reactions: number }> {
   console.log("🔗 Seeding TikTok / Instagram / Facebook links into community rooms...");
 
   const perRoom = Math.min(
@@ -346,14 +355,17 @@ export async function seedRoomLinks(prisma: PrismaClient) {
     console.log(
       `⚠️ No usable links. Add some to ${path.relative(process.cwd(), LINKS_FILE)} or ingest posts first.`,
     );
-    return;
+    return { links: 0, reactions: 0 };
   }
 
   const dead = await verifyLinks(everyLink);
   const alive = (list: SocialLink[] | undefined) => (list ?? []).filter((l) => !dead.has(l.url));
 
   const rooms = await prisma.chummeSubCategory.findMany({
-    where: { deletedAt: null },
+    where: {
+      deletedAt: null,
+      ...(options.roomIds ? { id: { in: options.roomIds } } : {}),
+    },
     select: { id: true, name: true },
   });
 
@@ -558,6 +570,8 @@ export async function seedRoomLinks(prisma: PrismaClient) {
       (skippedNoChat ? ` ${skippedNoChat} rooms skipped with no seeded chat (run db:seed:chat first).` : "") +
       (skippedNoLinks ? ` ${skippedNoLinks} rooms had no link for their theme.` : ""),
   );
+
+  return { links: inserted.count, reactions: insertedReactions.count };
 }
 
 /**
