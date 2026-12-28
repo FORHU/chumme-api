@@ -139,6 +139,9 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
+          # Chumme's talking-face answers (CHUMME-ASSISTANT-PLAN.md). Server only.
+          SIMLI_API_KEY: ${{ secrets.SIMLI_API_KEY }}
+          SIMLI_FACE_ID: ${{ vars.SIMLI_FACE_ID || secrets.SIMLI_FACE_ID }}
           ACCESS_TOKEN_EXPIRY: ${{ vars.ACCESS_TOKEN_EXPIRY || secrets.ACCESS_TOKEN_EXPIRY }}
           AWS_S3_BUCKET_NAME: ${{ vars.AWS_S3_BUCKET_NAME || secrets.AWS_S3_BUCKET_NAME }}
           S3_CDN_URL: ${{ vars.S3_CDN_URL || secrets.S3_CDN_URL }}
@@ -173,7 +176,7 @@ jobs:
 
           for k in ACCESS_TOKEN_SECRET REFRESH_TOKEN_SECRET MAILER_PASSWORD \
                    YOUTUBE_API_KEY GOOGLE_TRANSLATE_API_KEY \
-                   FIREBASE_SERVICE_ACCOUNT_BASE64 \
+                   FIREBASE_SERVICE_ACCOUNT_BASE64 SIMLI_API_KEY SIMLI_FACE_ID \
                    ACCESS_TOKEN_EXPIRY AWS_S3_BUCKET_NAME S3_CDN_URL \
                    CHAT_WONDER_API_URL CORS_ORIGINS GOOGLE_CLIENT_ID \
                    GOOGLE_ANDROID_CLIENT_ID MAILER_EMAIL \
