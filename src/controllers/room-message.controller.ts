@@ -2,6 +2,9 @@ import RoomMessageSvc from "../services/room-message.service";
 import CircleAccessSvc from "../services/circle-access.service";
 import RoomMediaPolicySvc from "../services/room-media-policy.service";
 import RoomMessagePinSvc from "../services/room-message-pin.service";
+import ChummeAssistantSvc, {
+  MAX_ASSISTANT_NOTE_CHARS,
+} from "../services/chumme-assistant.service";
 import { Request, Response } from "express";
 import Joi from "joi";
 
@@ -133,6 +136,61 @@ export default class RoomMessageCtrl {
       await CircleAccessSvc.assertRoomAccess(chummeSubCategoryId, userId);
       const pins = await RoomMessagePinSvc.list(chummeSubCategoryId);
       return res.json({ success: true, data: pins });
+    } catch (err: any) {
+      return res
+        .status(err.statusCode || 400)
+        .json({ message: err.message || err });
+    }
+  }
+
+  /**
+   * GET /:chummeSubCategoryId/assistant — whether @chumme answers in this
+   * room, the user its answers come from, and (for the room's admin) its note.
+   */
+  static async getAssistantSettings(req: Request, res: Response) {
+    const userId = (req as any).user.id;
+    const { chummeSubCategoryId } = req.params;
+
+    try {
+      await CircleAccessSvc.assertRoomAccess(chummeSubCategoryId, userId);
+      const data = await ChummeAssistantSvc.settingsFor(
+        chummeSubCategoryId,
+        userId,
+      );
+      return res.json({ success: true, data });
+    } catch (err: any) {
+      return res
+        .status(err.statusCode || 400)
+        .json({ message: err.message || err });
+    }
+  }
+
+  /**
+   * PATCH /:chummeSubCategoryId/assistant `{ enabled?, note? }` — Community
+   * Admin only. `note: null` (or "") clears the note.
+   */
+  static async updateAssistantSettings(req: Request, res: Response) {
+    const userId = (req as any).user.id;
+    const { chummeSubCategoryId } = req.params;
+
+    const schema = Joi.object({
+      enabled: Joi.boolean().optional(),
+      note: Joi.string()
+        .allow("", null)
+        .max(MAX_ASSISTANT_NOTE_CHARS)
+        .optional(),
+    }).min(1);
+    const { error, value } = schema.validate(req.body);
+    if (error) return res.status(400).json({ message: error.message });
+
+    try {
+      const data = await ChummeAssistantSvc.updateSettings({
+        roomId: chummeSubCategoryId,
+        userId,
+        enabled: value.enabled,
+        note: value.note,
+      });
+      return res.json({ success: true, data });
     } catch (err: any) {
       return res
         .status(err.statusCode || 400)

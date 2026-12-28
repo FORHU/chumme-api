@@ -3,6 +3,7 @@ import RoomUserChatRepo from "../repositories/room-user-chat.repository";
 import RoomMediaPolicySvc from "./room-media-policy.service";
 import ReplyPushSvc from "./reply-push.service";
 import ChummeSubCategorySvc from "./chumme-subcategory.service";
+import { assistantAuthor } from "./chumme-assistant-user";
 import CacheUtil from "../utils/cache.util";
 import S3Util from "../utils/s3.util";
 import {
@@ -260,7 +261,26 @@ export default class RoomMessageSvc {
       limit,
       parentMessageId,
     );
-    return this.withImageNotes(messages);
+    return this.withAssistantAuthor(await this.withImageNotes(messages));
+  }
+
+  /**
+   * Marks Chumme's answers (`isSystem`, the only system messages in a Circle
+   * room) with `isAssistant` and shows them as written by the Chumme user. Its
+   * early answers were saved under the asker's account.
+   */
+  static async withAssistantAuthor<T extends { isSystem?: boolean }>(
+    messages: T[],
+  ) {
+    if (!messages.some((m) => m.isSystem)) {
+      return messages.map((m) => ({ ...m, isAssistant: false }));
+    }
+    const author = await assistantAuthor();
+    return messages.map((m) =>
+      m.isSystem
+        ? { ...m, author, isAssistant: true }
+        : { ...m, isAssistant: false },
+    );
   }
 
   /**

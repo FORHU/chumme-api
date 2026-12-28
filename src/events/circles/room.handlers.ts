@@ -8,11 +8,7 @@ import RoomMediaPolicySvc from "../../services/room-media-policy.service";
 import RoomMessagePinSvc from "../../services/room-message-pin.service";
 import CircleCacheSvc from "../../services/circle-cache.service";
 import { PresenceBatcher } from "../../utils/presence-batcher";
-import ChatWonderSvc from "../../services/chat-wonder.service";
-import { sendChat } from "../../utils/chat-wonder-api";
-import { parseChatWonderResponse } from "../../utils/chat-wonder";
-import RoomMessageRepo from "../../repositories/room-message.repository";
-import CacheUtil from "../../utils/cache.util";
+import ChummeAssistantSvc from "../../services/chumme-assistant.service";
 import logger from "../../utils/logger";
 
 export const registerRoomHandlers = (
@@ -83,10 +79,21 @@ export const registerRoomHandlers = (
         socket.user.id,
       );
 
+      // Whether @chumme answers here, and which user its answers come from.
+      // Null if that lookup failed: joining must not.
+      const assistant = await ChummeAssistantSvc.settingsFor(
+        room_id,
+        socket.user.id,
+      ).catch((err) => {
+        logger.error("[Circles] Chumme settings lookup failed:", err);
+        return null;
+      });
+
       socket.emit("join_room_success", {
         room_id,
         message: "Successfully joined room",
         mediaLimits,
+        assistant,
       });
 
       presenceBatcher.addJoin(room_id, socket.user.id);
@@ -164,54 +171,20 @@ export const registerRoomHandlers = (
         `[Circles] Message from ${socket.user.id} in ${roomName} (${text.length} chars)`,
       );
 
-      // 5. If message mentions @chumme, invoke AI and broadcast its reply,
-      // as a comment under the post that asked (or under that post's post).
-      if (text.toLowerCase().includes("@chumme")) {
-        (async () => {
-          try {
-            const strippedInput = text.replace(/@chumme/gi, "").trim();
-            if (!strippedInput) return;
-
-            const sessionId =
-              (await ChatWonderSvc.generateChatSessionId(socket.user.id)) ?? "";
-            const prompt = await ChatWonderSvc.additionalPrompt(strippedInput);
-
-            const result = await sendChat({
-              user_input: prompt,
-              user_history_select: "",
-              session_id: sessionId,
-            });
-
-            const parsed = parseChatWonderResponse(result?.response || "");
-
-            // Save AI reply directly (bypass membership check — isSystem message)
-            await CacheUtil.delByPattern(`messages:room:${room_id}:*`);
-            const aiRoomMessage = await RoomMessageRepo.createMessage({
-              chummeSubCategoryId: room_id,
-              authorId: socket.user.id,
-              content: parsed.message,
-              isSystem: true,
-              // Every top-level message is a post in the room's feed; the
-              // answer belongs in its comments, not as a post of its own.
-              parentMessageId: newMessage.parentMessageId ?? newMessage.id,
-            });
-
-            const mappedAiMessage =
-              await ChummeSubCategorySvc.mapMessageWithSignedUrl(aiRoomMessage);
-
-            io.to(room_id).emit("send_message_to_room", {
-              ...mappedAiMessage,
-              room_id,
-              isChumme: true,
-              videos: parsed.videos,
-            });
-
-            logger.debug(`[Circles] @chumme replied in ${roomName}`);
-          } catch (err: any) {
-            logger.error("[Circles] @chumme error:", err);
-            socket.emit("error", { message: "Chumme failed to respond" });
-          }
-        })();
+      // 5. If it mentions @chumme, Chumme answers as a comment under the post
+      // (`chumme_status` says how that's going). Not awaited: the message is
+      // already out, and the sender shouldn't wait on the model.
+      if (ChummeAssistantSvc.isMentioned(text)) {
+        void ChummeAssistantSvc.answer({
+          io,
+          socket,
+          asker: {
+            id: socket.user.id,
+            username: newMessage.author?.username ?? socket.user.username,
+          },
+          question: newMessage,
+          text,
+        });
       }
     } catch (err: any) {
       logger.error("[Circles] Send message error:", err);

@@ -4,6 +4,7 @@ import { getLiveArtists } from "../repositories/chumme-artist.repository";
 import S3Util from "../utils/s3.util";
 import S3PresignedUtil from "../utils/s3-presigned.util";
 import logger from "../utils/logger";
+import { assistantAuthor } from "./chumme-assistant-user";
 
 export default class ChummeSubCategorySvc {
   /**
@@ -309,9 +310,16 @@ export default class ChummeSubCategorySvc {
       };
     }
 
+    // In a Circle room only Chumme writes system messages. Its early answers
+    // were saved under the asker's account, so show every one as Chumme's.
+    const isAssistant = msg.isSystem === true;
+    const author = isAssistant ? await assistantAuthor() : msg.author;
+
     return {
       ...msg,
-      user: msg.author,
+      author,
+      user: author,
+      isAssistant,
       voiceNote,
       videoNote,
       imageNote: await this.imageNoteFor(msg),

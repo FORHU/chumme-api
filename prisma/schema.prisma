@@ -225,6 +225,11 @@ model ChummeSubCategory {
   channelId             String[]                @default([])
   isAutoProvisioned     Boolean                 @default(false)
   autoProvisionedAt     DateTime?
+  /// Whether @chumme answers in this room. A Community Admin can turn it off.
+  assistantEnabled      Boolean                 @default(true)
+  /// A short note from the Community Admin that sets Chumme's tone in this
+  /// room ("you're the hype-man for this fan club"). Goes into its prompt.
+  assistantNote         String?
   chummeCategory        ChummeCategory          @relation(fields: [chummeCategoryId], references: [id])
   chummeVisualDesign    ChummeCategoryDesign?   @relation("SubCategoryDesign", fields: [chummeVisualDesignId], references: [id])
   owner                 User?                   @relation("ChummeSubCategoryOwner", fields: [ownerId], references: [id])
@@ -615,6 +620,45 @@ model RoomMessage {
   @@index([authorId, createdAt])
   @@index([parentMessageId, createdAt])
   @@index([chummeSubCategoryId, pinnedAt])
+}
+
+/// One question someone asked Chumme in a Circle room, and how answering it
+/// went. A log for rate limits, retries, costs and debugging; the answer
+/// itself is an ordinary RoomMessage (replyMessageId) written by the Chumme
+/// assistant user. Plain ids, no foreign keys: deleting a message or a room
+/// must never be blocked by its log.
+model AssistantReply {
+  id                String               @id @default(uuid())
+  roomId            String
+  questionMessageId String
+  replyMessageId    String?
+  askedById         String
+  inputKind         AssistantInputKind   @default(TEXT)
+  /// What Chumme was asked, after @chumme was taken out (or the transcript of
+  /// a voice question).
+  question          String
+  status            AssistantReplyStatus @default(QUEUED)
+  error             String?
+  /// Milliseconds the model took to answer.
+  llmMs             Int?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([roomId, createdAt])
+  @@index([askedById, createdAt])
+  @@index([questionMessageId])
+}
+
+enum AssistantInputKind {
+  TEXT
+  VOICE
+}
+
+enum AssistantReplyStatus {
+  QUEUED
+  THINKING
+  DONE
+  FAILED
 }
 
 enum CircleJoinStatus {
