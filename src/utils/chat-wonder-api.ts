@@ -12,7 +12,10 @@ type TSendChatPayload = {
   session_id: string;
 };
 
-export async function sendChat(payload: TSendChatPayload) {
-  const { data } = await axios.post(`${CHAT_WONDER_API_URL}/chat`, payload);
+/** `timeoutMs` 0 (the default) waits as long as ChatWonder takes. */
+export async function sendChat(payload: TSendChatPayload, timeoutMs = 0) {
+  const { data } = await axios.post(`${CHAT_WONDER_API_URL}/chat`, payload, {
+    timeout: timeoutMs,
+  });
   return data;
 }

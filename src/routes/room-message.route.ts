@@ -18,6 +18,14 @@ router.get(
   RoomMessageCtrl.getMediaLimits,
 );
 router.get("/:chummeSubCategoryId/pins", RoomMessageCtrl.getPinnedMessages);
+router.get(
+  "/:chummeSubCategoryId/assistant",
+  RoomMessageCtrl.getAssistantSettings,
+);
+router.patch(
+  "/:chummeSubCategoryId/assistant",
+  RoomMessageCtrl.updateAssistantSettings,
+);
 router.get("/:chummeSubCategoryId", RoomMessageCtrl.getRoomMessages);
 router.delete("/:id", RoomMessageCtrl.removeMessage);
 
